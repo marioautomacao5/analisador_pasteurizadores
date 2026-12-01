@@ -156,7 +156,6 @@ class DuckDBWriter:
         return bytes(row[0])
 
     def update_checkpoint(self, capture_instance, checkpoint_lsn):
-
         if not self.transaction_open:
             raise RuntimeError(
                 "Checkpoint exige uma transação aberta."
@@ -168,17 +167,16 @@ class DuckDBWriter:
                 last_lsn,
                 updated_at
             )
-            VALUES (?, ?, CURRENT_TIMESTAMP)
-
+            VALUES (?, ?, ?)
             ON CONFLICT (capture_instance)
             DO UPDATE SET
                 last_lsn = excluded.last_lsn,
-                updated_at = CURRENT_TIMESTAMP;
+                updated_at = excluded.updated_at;
         """, [
             capture_instance,
-            bytes(checkpoint_lsn)
+            bytes(checkpoint_lsn),
+            datetime.now()
         ])
-
     # ---------------------------------------------------------
     # TRANSAÇÕES
     # ---------------------------------------------------------
