@@ -12,14 +12,24 @@ logger = logging.getLogger("pasteurizacao")
 
 
 class IncrementalReader:
+
     def __init__(self):
+
         self.sql_reader = SQLServerCDCReader()
         self.duck_writer = DuckDBWriter()
+
         self.capture_instance = settings.CDC_CAPTURE_INSTANCE
+
         self.duck_writer.initialize()
 
     def acquire_once(self):
+
+        # -----------------------------------------------------
+        # CONSULTA DOS LIMITES CDC
+        # -----------------------------------------------------
+
         bounds = self.sql_reader.get_lsn_bounds()
+
         min_lsn = bounds["min_lsn"]
         max_lsn = bounds["max_lsn"]
 
@@ -35,11 +45,14 @@ class IncrementalReader:
         )
 
         if interval is None:
+
             return {
                 "status": "sem_novos_eventos",
                 "events_read": 0,
+                "events_inserted": 0,
                 "checkpoint": (
-                    last_checkpoint.hex() if last_checkpoint else None
+                    last_checkpoint.hex()
+                    if last_checkpoint else None
                 )
             }
 
@@ -51,34 +64,67 @@ class IncrementalReader:
             to_lsn.hex()
         )
 
+        # -----------------------------------------------------
+        # CONTADORES
+        # -----------------------------------------------------
+
         events_read = 0
+        events_inserted = 0
         batches_read = 0
-        started_at = time.monotonic()
+
+        prepare_total = 0.0
+        write_total = 0.0
+
+        started_at = time.perf_counter()
+
+        # -----------------------------------------------------
+        # TRANSAÇÃO DUCKDB
+        # -----------------------------------------------------
 
         self.duck_writer.begin_transaction()
 
         try:
+
             for batch in self.sql_reader.iter_batches(
                 from_lsn,
                 to_lsn
             ):
-                self.duck_writer.insert_events(batch)
+
+                batch_started = time.perf_counter()
+
+                inserted = self.duck_writer.insert_events(batch)
+
+                metrics = self.duck_writer.last_insert_metrics
 
                 batches_read += 1
                 events_read += len(batch)
+                events_inserted += inserted
 
-                elapsed = time.monotonic() - started_at
-                rate = events_read / elapsed if elapsed > 0 else 0
+                prepare_total += metrics["prepare_seconds"]
+                write_total += metrics["write_seconds"]
+
+                batch_elapsed = (
+                    time.perf_counter() - batch_started
+                )
 
                 logger.info(
-                    "Progresso CDC | Lotes: %s | "
-                    "Eventos lidos: %s | Taxa: %.1f eventos/s | "
-                    "Tempo: %.1f s",
+                    "Lote %s | Lidos: %s | Inseridos: %s | "
+                    "Duplicados no lote: %s | "
+                    "Preparação: %.3f s | "
+                    "Gravação: %.3f s | "
+                    "Processamento: %.3f s",
                     batches_read,
-                    events_read,
-                    rate,
-                    elapsed
+                    len(batch),
+                    inserted,
+                    metrics["events_duplicate_in_batch"],
+                    metrics["prepare_seconds"],
+                    metrics["write_seconds"],
+                    batch_elapsed
                 )
+
+            # -------------------------------------------------
+            # CHECKPOINT SOMENTE APÓS LEITURA COMPLETA
+            # -------------------------------------------------
 
             self.duck_writer.update_checkpoint(
                 self.capture_instance,
@@ -87,20 +133,33 @@ class IncrementalReader:
 
             self.duck_writer.commit()
 
-            elapsed = time.monotonic() - started_at
+            elapsed = time.perf_counter() - started_at
+
+            rate = (
+                events_read / elapsed
+                if elapsed > 0 else 0
+            )
 
             return {
                 "status": "sucesso",
                 "events_read": events_read,
+                "events_inserted": events_inserted,
                 "batches_read": batches_read,
-                "elapsed_seconds": round(elapsed, 2),
+                "prepare_seconds": round(prepare_total, 3),
+                "write_seconds": round(write_total, 3),
+                "elapsed_seconds": round(elapsed, 3),
+                "events_per_second": round(rate, 2),
                 "from_lsn": from_lsn.hex(),
                 "to_lsn": to_lsn.hex()
             }
 
-        except Exception:
+        except BaseException:
+
+            # Inclui interrupções durante a leitura ou gravação.
             self.duck_writer.rollback()
+
             raise
 
     def close(self):
+
         self.duck_writer.close()
