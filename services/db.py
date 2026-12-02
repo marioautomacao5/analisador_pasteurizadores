@@ -1,0 +1,16 @@
+from contextlib import contextmanager
+import duckdb
+from config.settings import DUCKDB_PATH
+@contextmanager
+def database(read_only=False):
+    conn=duckdb.connect(str(DUCKDB_PATH),read_only=read_only)
+    try: yield conn
+    finally: conn.close()
+def exists(conn,table):
+    return conn.execute("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='main' AND table_name=?",[table]).fetchone()[0]>0
+def require(conn,*tables):
+    missing=[t for t in tables if not exists(conn,t)]
+    if missing: raise RuntimeError("Tabelas ausentes: "+", ".join(missing))
+def cols(conn,table):
+    if not exists(conn,table): return []
+    return [r[1] for r in conn.execute(f"PRAGMA table_info('{table}')").fetchall()]
