@@ -1,4 +1,3 @@
-
 import duckdb
 
 from config.settings import DUCKDB_PATH
@@ -13,6 +12,8 @@ from processing.data_quality import (
     print_quality_report
 )
 
+
+BATCH_SIZE = 1000
 
 CONTROL_COLUMNS = [
     "event_key",
@@ -34,11 +35,27 @@ def quote_sql_string(value):
     return "'" + value.replace("'", "''") + "'"
 
 
+def build_json_expression(tag_name, data_type, alias="e"):
+    json_path = '$."' + tag_name + '"'
+    json_path_sql = quote_sql_string(json_path)
+
+    if data_type == "VARCHAR":
+        return (
+            f"json_extract_string("
+            f"{alias}.payload, {json_path_sql})"
+        )
+
+    return (
+        f"TRY_CAST("
+        f"json_extract_string("
+        f"{alias}.payload, {json_path_sql}) "
+        f"AS {data_type})"
+    )
+
+
 def create_process_samples_table(conn, inventory):
     """
-    Cria a tabela larga de amostras.
-
-    Uma linha representa um evento elegível do CDC.
+    Cria a tabela ou adiciona somente sinais operacionais ausentes.
     """
 
     columns = [
@@ -54,6 +71,9 @@ def create_process_samples_table(conn, inventory):
     ]
 
     for tag_name, info in inventory.items():
+        if tag_name.endswith("_Quality"):
+            continue
+
         data_type = resolve_duckdb_type(info["types"])
 
         columns.append(
@@ -66,7 +86,6 @@ def create_process_samples_table(conn, inventory):
         )
     """)
 
-    # Confirma que uma tabela preexistente possui o esquema esperado.
     existing_columns = {
         row[1]
         for row in conn.execute(
@@ -74,25 +93,61 @@ def create_process_samples_table(conn, inventory):
         ).fetchall()
     }
 
-    expected_columns = set(CONTROL_COLUMNS) | set(inventory)
+    missing_control = set(CONTROL_COLUMNS) - existing_columns
 
-    missing_columns = expected_columns - existing_columns
-
-    if missing_columns:
+    if missing_control:
         raise RuntimeError(
-            "A tabela process_samples já existe, mas está "
-            "incompleta ou possui esquema incompatível. "
-            f"Colunas ausentes: {sorted(missing_columns)}. "
-            "Não foram feitas alterações automáticas no esquema."
+            "Colunas de controle ausentes em process_samples: "
+            f"{sorted(missing_control)}"
         )
+
+    added_columns = []
+
+    for tag_name, info in inventory.items():
+
+        if tag_name.endswith("_Quality"):
+            continue
+
+        if tag_name in existing_columns:
+            continue
+
+        data_type = resolve_duckdb_type(info["types"])
+
+        conn.execute(f"""
+            ALTER TABLE process_samples
+            ADD COLUMN {quote_identifier(tag_name)} {data_type}
+        """)
+
+        added_columns.append(tag_name)
+
+    # Proteção adicional: não manter colunas de qualidade.
+    quality_columns = [
+        name
+        for name in existing_columns
+        if name.endswith("_Quality")
+    ]
+
+    for name in quality_columns:
+        conn.execute(f"""
+            ALTER TABLE process_samples
+            DROP COLUMN {quote_identifier(name)}
+        """)
+
+    return added_columns
 
 
 def build_insert_sql(inventory):
     """
-    Gera o INSERT a partir do catálogo de sinais.
+    Gera o INSERT somente com os sinais operacionais.
     """
 
-    all_columns = CONTROL_COLUMNS + list(inventory.keys())
+    operational_tags = [
+        tag_name
+        for tag_name in inventory
+        if not tag_name.endswith("_Quality")
+    ]
+
+    all_columns = CONTROL_COLUMNS + operational_tags
 
     columns_sql = ", ".join(
         quote_identifier(column)
@@ -106,23 +161,29 @@ def build_insert_sql(inventory):
         "e.operation",
         "e.received_at",
 
-        # Preserva o timestamp original como texto.
-        "json_extract_string(e.payload, '$.E3TimeStamp')",
-
-        # Converte para TIMESTAMP sem descartar a amostra.
         """
-        TRY_CAST(
-            json_extract_string(e.payload, '$.E3TimeStamp')
-            AS TIMESTAMP
+        json_extract_string(
+            e.payload,
+            '$.E3TimeStamp'
         )
         """,
 
-        # Registra a qualidade temporal da amostra.
+        """
+        TRY_CAST(
+            json_extract_string(
+                e.payload,
+                '$.E3TimeStamp'
+            ) AS TIMESTAMP
+        )
+        """,
+
         """
         CASE
             WHEN TRY_CAST(
-                json_extract_string(e.payload, '$.E3TimeStamp')
-                AS TIMESTAMP
+                json_extract_string(
+                    e.payload,
+                    '$.E3TimeStamp'
+                ) AS TIMESTAMP
             ) IS NULL
             THEN 'INVALID_TIMESTAMP'
             ELSE 'VALID'
@@ -130,24 +191,14 @@ def build_insert_sql(inventory):
         """
     ]
 
-    for tag_name, info in inventory.items():
-        data_type = resolve_duckdb_type(info["types"])
+    for tag_name in operational_tags:
+        data_type = resolve_duckdb_type(
+            inventory[tag_name]["types"]
+        )
 
-        json_path = '$."' + tag_name + '"'
-        json_path_sql = quote_sql_string(json_path)
-
-        if data_type == "VARCHAR":
-            expression = (
-                f"json_extract_string(e.payload, {json_path_sql})"
-            )
-        else:
-            expression = (
-                f"TRY_CAST("
-                f"json_extract(e.payload, {json_path_sql}) "
-                f"AS {data_type})"
-            )
-
-        select_expressions.append(expression)
+        select_expressions.append(
+            build_json_expression(tag_name, data_type)
+        )
 
     select_sql = ", ".join(select_expressions)
 
@@ -158,61 +209,173 @@ def build_insert_sql(inventory):
         SELECT
             {select_sql}
         FROM cdc_events e
+        INNER JOIN batch_event_keys b
+            ON b.event_key = e.event_key
         WHERE e.operation IN (2, 4)
         ON CONFLICT (event_key) DO NOTHING
     """
 
 
-def process_samples():
+def create_pending_batches(conn):
     """
-    Executa a transformação incremental CDC -> process_samples.
+    Materializa somente as chaves ainda não processadas.
+    A tabela temporária desaparece ao fechar a conexão.
     """
 
-    print("\n" + "=" * 60)
+    conn.execute("""
+        CREATE TEMP TABLE pending_event_keys AS
+        SELECT
+            e.event_key,
+            ROW_NUMBER() OVER (
+                ORDER BY
+                    e.received_at,
+                    e.start_lsn,
+                    e.seqval
+            ) AS sequence_number
+        FROM cdc_events e
+        WHERE e.operation IN (2, 4)
+          AND NOT EXISTS (
+              SELECT 1
+              FROM process_samples p
+              WHERE p.event_key = e.event_key
+          )
+    """)
+
+    conn.execute("""
+        CREATE TEMP TABLE batch_event_keys (
+            event_key VARCHAR PRIMARY KEY
+        )
+    """)
+
+    return conn.execute("""
+        SELECT COUNT(*)
+        FROM pending_event_keys
+    """).fetchone()[0]
+
+
+def process_pending_batches(conn, inventory):
+    """
+    Insere eventos em lotes independentes.
+    Cada lote tem sua própria transação.
+    """
+
+    pending_count = create_pending_batches(conn)
+
+    print(f"Eventos pendentes: {pending_count:,}")
+
+    if pending_count == 0:
+        print("Nenhum evento pendente.")
+        return 0
+
+    insert_sql = build_insert_sql(inventory)
+
+    last_sequence = 0
+    total_inserted = 0
+    batch_number = 0
+
+    while True:
+
+        rows = conn.execute("""
+            SELECT sequence_number, event_key
+            FROM pending_event_keys
+            WHERE sequence_number > ?
+            ORDER BY sequence_number
+            LIMIT ?
+        """, [last_sequence, BATCH_SIZE]).fetchall()
+
+        if not rows:
+            break
+
+        batch_number += 1
+        last_sequence = rows[-1][0]
+
+        try:
+            conn.execute("BEGIN TRANSACTION")
+
+            conn.execute("DELETE FROM batch_event_keys")
+
+            conn.executemany("""
+                INSERT INTO batch_event_keys (event_key)
+                VALUES (?)
+            """, [(row[1],) for row in rows])
+
+            conn.execute(insert_sql)
+
+            inserted = conn.execute("""
+                SELECT COUNT(*)
+                FROM process_samples p
+                INNER JOIN batch_event_keys b
+                    ON b.event_key = p.event_key
+            """).fetchone()[0]
+
+            conn.execute("COMMIT")
+
+            total_inserted += inserted
+
+            print(
+                f"Lote {batch_number}: "
+                f"{inserted} registros confirmados | "
+                f"Total: {total_inserted:,}/{pending_count:,}"
+            )
+
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
+
+    return total_inserted
+
+
+def process_samples():
+    print("\n" + "=" * 65)
     print("PROCESSAMENTO DE AMOSTRAS")
-    print("=" * 60)
+    print("=" * 65)
 
     print(f"Banco: {DUCKDB_PATH}")
+    print(f"Tamanho do lote: {BATCH_SIZE}")
 
     conn = duckdb.connect(str(DUCKDB_PATH))
 
-    transaction_started = False
-
     try:
-        conn.execute("BEGIN TRANSACTION")
-        transaction_started = True
-
-        # 1. Descobre os 101 sinais e sincroniza o catálogo.
+        # 1. Descobre somente os sinais operacionais.
         inventory = sync_signal_mapping(conn)
 
-        print(f"Tags identificadas: {len(inventory)}")
+        print(f"Sinais operacionais identificados: {len(inventory)}")
 
-        # 2. Cria a tabela de amostras.
-        create_process_samples_table(conn, inventory)
+        # 2. Cria a tabela e adiciona os sinais ausentes.
+        conn.execute("BEGIN TRANSACTION")
 
-        # 3. Transforma os eventos elegíveis.
-        insert_sql = build_insert_sql(inventory)
+        try:
+            added_columns = create_process_samples_table(
+                conn,
+                inventory
+            )
 
-        conn.execute(insert_sql)
+            conn.execute("COMMIT")
 
-        # 4. Confirma a transação.
-        conn.execute("COMMIT")
-        transaction_started = False
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
 
-        print("Transformação concluída.")
+        print(f"Novas colunas adicionadas: {added_columns}")
 
-        # 5. Valida os dados já persistidos.
-        report = validate_process_samples(conn, inventory)
+        # 3. Recupera eventos pendentes em lotes.
+        total_inserted = process_pending_batches(
+            conn,
+            inventory
+        )
+
+        print("\nTransformação dos eventos concluída.")
+        print(f"Novos registros inseridos: {total_inserted:,}")
+
+        # 4. Valida a camada persistida.
+        report = validate_process_samples(
+            conn,
+            inventory
+        )
 
         print_quality_report(report)
 
         return report
-
-    except Exception:
-        if transaction_started:
-            conn.execute("ROLLBACK")
-
-        raise
 
     finally:
         conn.close()

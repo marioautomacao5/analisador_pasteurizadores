@@ -1,4 +1,3 @@
-
 from datetime import datetime, timezone
 
 
@@ -24,7 +23,8 @@ def create_signal_mapping_table(conn):
 
 def discover_signal_types(conn):
     """
-    Descobre os campos e tipos JSON dos eventos elegíveis.
+    Descobre somente sinais operacionais.
+    Todos os campos terminados em _Quality são excluídos.
     """
 
     rows = conn.execute("""
@@ -42,6 +42,10 @@ def discover_signal_types(conn):
     inventory = {}
 
     for tag_name, json_type, occurrences in rows:
+
+        if tag_name.endswith("_Quality"):
+            continue
+
         inventory.setdefault(tag_name, {
             "types": set(),
             "occurrences": 0
@@ -54,10 +58,6 @@ def discover_signal_types(conn):
 
 
 def resolve_duckdb_type(json_types):
-    """
-    Resolve os tipos JSON para tipos DuckDB.
-    """
-
     types = set(json_types)
     types.discard("NULL")
 
@@ -89,9 +89,8 @@ def resolve_duckdb_type(json_types):
 
 def sync_signal_mapping(conn):
     """
-    Sincroniza o inventário dos sinais.
-
-    Metadados preenchidos manualmente não são sobrescritos.
+    Mantém no catálogo somente sinais operacionais.
+    Preserva os metadados manuais já cadastrados.
     """
 
     create_signal_mapping_table(conn)
@@ -100,21 +99,27 @@ def sync_signal_mapping(conn):
 
     if not inventory:
         raise RuntimeError(
-            "Nenhum sinal encontrado em cdc_events."
+            "Nenhum sinal operacional encontrado em cdc_events."
         )
+
+    # Remove do catálogo todos os campos de qualidade.
+    conn.execute("""
+        DELETE FROM signal_mapping
+        WHERE right(tag_name, 8) = '_Quality'
+    """)
 
     now = datetime.now(timezone.utc).replace(tzinfo=None)
 
     records = []
 
     for tag_name, info in inventory.items():
-        json_types = sorted(info["types"])
-        data_type = resolve_duckdb_type(json_types)
+        json_types = ",".join(sorted(info["types"]))
+        data_type = resolve_duckdb_type(info["types"])
 
         records.append((
             tag_name,
             data_type,
-            ",".join(json_types),
+            json_types,
             now
         ))
 
@@ -129,7 +134,7 @@ def sync_signal_mapping(conn):
         ON CONFLICT (tag_name) DO NOTHING
     """, records)
 
-    # Atualiza somente os campos gerados automaticamente.
+    # Atualiza somente os metadados técnicos automáticos.
     conn.executemany("""
         UPDATE signal_mapping
         SET
@@ -138,8 +143,18 @@ def sync_signal_mapping(conn):
             updated_at = ?
         WHERE tag_name = ?
     """, [
-        (data_type, json_types, updated_at, tag_name)
-        for tag_name, data_type, json_types, updated_at in records
+        (
+            data_type,
+            source_json_types,
+            updated_at,
+            tag_name
+        )
+        for (
+            tag_name,
+            data_type,
+            source_json_types,
+            updated_at
+        ) in records
     ])
 
     return inventory
