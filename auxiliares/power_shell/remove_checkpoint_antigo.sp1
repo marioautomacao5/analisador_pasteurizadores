@@ -1,0 +1,33 @@
+@'
+import duckdb
+from config.settings import DUCKDB_PATH
+
+conn = duckdb.connect(str(DUCKDB_PATH))
+
+try:
+    conn.execute("BEGIN TRANSACTION")
+
+    conn.execute("""
+        DELETE FROM acquisition_checkpoint
+        WHERE capture_instance = 'dbo_PZ_PET'
+    """)
+
+    conn.execute("COMMIT")
+
+    print("Checkpoint antigo removido com sucesso.")
+
+    print("\nCHECKPOINTS RESTANTES:")
+    print(
+        conn.execute("""
+            SELECT *
+            FROM acquisition_checkpoint
+        """).fetchdf().to_string(index=False)
+    )
+
+except Exception:
+    conn.execute("ROLLBACK")
+    raise
+
+finally:
+    conn.close()
+'@ | python -
