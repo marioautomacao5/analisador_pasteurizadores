@@ -1,15 +1,25 @@
-# Instalação rápida
+# Atualização do add-on — Pasteurização Analytics
 
-1. Extraia o conteúdo deste pacote na raiz do projeto `analisador_pasteurizadores`.
-2. Não substitua arquivos existentes. Os arquivos deste pacote são adicionais.
-3. Ative o ambiente virtual e instale as dependências:
-   `.\.venv-1\Scripts\Activate.ps1`
-   `python -m pip install -r .equirements-ui.txt`
-4. Execute o diagnóstico:
-   `python .\diagnostics\check_ui.py`
-5. Inicie a interface:
-   `streamlit run dashboard.py`
+Este ZIP atualiza o add-on de interface da plataforma de análise. Extraia-o sobre a pasta do projeto `analisador_pasteurizadores`, permitindo substituir **somente os arquivos do add-on** que já existiam (`dashboard.py`, `services/`, `ui/`, `diagnostics/` e documentação). Não substitua `app.py`, `.env`, `config/`, `acquisition/`, `processing/`, `database/`, `analytics/` ou o banco DuckDB.
 
-Leia `README-PLATAFORMA-ANALITICA.md` para arquitetura, funções de cada arquivo, operação de cada tela e limitações.
+## Instalação / atualização
 
-**Atenção:** o DuckDB pode bloquear acesso entre o coletor CDC e o dashboard em processos diferentes. Nesta versão, valide a interface com `app.py` parado. Não apague o banco nem os checkpoints para contornar bloqueios.
+```powershell
+.\.venv-1\Scripts\Activate.ps1
+python -m pip install -r .\requirements-ui.txt
+python -m compileall .\dashboard.py .\ui .\services .\diagnostics
+python -m diagnostics.check_ui
+python -m diagnostics.smoke_test_ui
+python -m unittest discover -s .\diagnostics -p "test_calculus.py" -v
+streamlit run dashboard.py
+```
+
+Durante testes que gravam no DuckDB, encerre o coletor `python app.py` com `Ctrl+C` antes de iniciar o Streamlit, para evitar dois escritores simultâneos.
+
+## Novidade desta versão
+
+Em **Fórmulas e indicadores**, o bloco **Cálculo discreto** permite integral acumulada e derivadas de 1ª a 5ª ordem, tempo em segundos/minutos/horas, gap máximo, valor inicial, segmentação por Condition, prévia gráfica, CSV e persistência isolada em `ui_calculus_runs` / `ui_calculus_values`.
+
+A integração usa a regra dos trapézios e timestamps reais. Não cruza gaps, não interpola NaN e reinicia em cada trecho ativo da Condition. Informe a unidade física de saída de acordo com a unidade real do sinal de origem.
+
+Consulte `README-PLATAFORMA-ANALITICA.md` para detalhes funcionais, cuidados de engenharia e roteiro de testes.

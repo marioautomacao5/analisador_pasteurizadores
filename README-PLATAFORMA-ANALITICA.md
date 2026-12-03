@@ -1,249 +1,321 @@
-# Pasteurização Analytics — Interface de análise de processo
+# Plataforma de Análise de Pasteurização — Add-on de interface
 
 ## 1. Objetivo
 
-Este pacote adiciona uma interface Streamlit e serviços de integração ao projeto `analisador_pasteurizadores`. Ele foi construído para utilizar o motor já existente em `analytics/`, o catálogo `signal_mapping` e a tabela larga `process_samples`.
+Este pacote adiciona uma interface de análise de processo inspirada nos fluxos do SEEQ, utilizando o motor analítico já existente no projeto `analisador_pasteurizadores`.
 
-**Não substitui nem modifica** `app.py`, `acquisition/`, `database/`, `processing/`, `analytics/`, `config/` ou os dados existentes. O novo ponto de entrada é `dashboard.py`.
+**É um add-on:** não substitui `app.py`, não altera o código de aquisição CDC, não altera `processing/`, `acquisition/`, `database/`, `config/` ou os módulos existentes de `analytics/`.
 
-O pacote entrega uma primeira implementação funcional dos fluxos de exploração, Conditions, fórmulas, segmentação, Capsules, Reference Profile e comparação de desvios. Não é uma cópia integral do SEEQ e não executa comandos no PLC ou supervisório.
+O ponto de entrada da interface é `dashboard.py`. O coletor continua sendo executado separadamente por `python app.py`.
 
-## 2. Arquitetura
+## 2. Funcionalidades incluídas
+
+| Área | O que permite fazer | Persistência |
+|---|---|---|
+| Visão geral | Ver período, amostras, sinais, Conditions e Capsules | Somente leitura |
+| Signal Explorer | Consultar catálogo, metadados, tendência, estatísticas e CSV | Somente leitura |
+| Value Search | Buscar valores acima/abaixo de limites, igualdade, faixas e nulos | Somente leitura |
+| Signal Cleansing | Aplicar mediana, média móvel, interpolação e filtro Hampel | Prévia; receita e série tratada em tabelas `ui_*` |
+| Conditions | Criar regras simples, compostas AND/OR e expressões JSON aninhadas | Motor `condition_definitions` |
+| Formula | Criar fórmulas matemáticas, avaliar e materializar sinais derivados | Motor de fórmulas e tabelas `ui_*` |
+| Indicadores | Associar fórmulas a agregações por Capsule | `indicator_definitions` e resultados do motor |
+| Estudos e ciclos | Criar estudo, selecionar Conditions/indicadores, definir gaps e executar | `study_definitions`, `study_runs` e resultados |
+| Batch Detection | Inspecionar intervalos, duração, transições e linha do tempo | Somente leitura dos resultados |
+| Capsules e alinhamento | Filtrar Capsules e sobrepor curvas no tempo relativo (0–100%) | Somente leitura |
+| Golden Batch | Criar perfil de referência por média/mediana e bandas em desvios padrão | Tabelas `ui_reference_*` |
+| Deviation Search | Comparar ciclos com perfil e quantificar pontos fora da banda | Cálculo retrospectivo |
+| Organizer | Consultar ativos e execuções e exportar definições JSON | Exportação local pelo navegador |
+
+### Limites funcionais desta implantação
+
+- A busca de desvios é retrospectiva; não é um sistema de alarmes em tempo real.
+- O alinhamento é normalização linear de duração para 0–100%; não implementa DTW.
+- Signal Cleansing grava receitas e séries tratadas em tabelas isoladas `ui_*`; ainda não substitui automaticamente o sinal bruto nas avaliações do motor.
+- Fórmulas materializadas ficam em `ui_derived_signal_values`; não são adicionadas como colunas a `process_samples`.
+- Golden Batch é calculado para um sinal por perfil. Perfis multivariáveis e aprovação formal de ciclos podem ser evoluídos depois dos testes integrados.
+- O significado operacional de cada sinal deve ser validado com o processo e a instrumentação. A interface não presume que uma etapa selecionada no supervisório seja prova do estado físico.
+
+## 3. Arquitetura
 
 ```text
-Elipse E3 / SQL Server CDC
-          |
-          v
-       app.py
-          |
-          v
-   cdc_events (DuckDB)
-          |
-          v
- processing.process_samples
-          |
-          +------ signal_mapping
-          |
-          v
-    process_samples
-          |
-          v
-   analytics existente
-   |       |        |
-Conditions Fórmulas Estudos / Runs
-                   |
-                Intervals
-                   |
-                Capsules
-                   |
-          ui_reference_profiles
-                   |
-             Golden Batch
-                   |
-           Desvio por ciclo
+SQL Server CDC
+     |
+     v
+app.py (coletor existente)
+     |
+     v
+DuckDB: cdc_events -> process_samples + signal_mapping
+     |
+     +---------------------> analytics/ (motor existente)
+     |                            |
+     |                            +--> Conditions / Studies / Runs
+     |                            +--> Intervals / Capsules / Indicators
+     |
+     +---------------------> dashboard.py (Streamlit)
+                                  |
+                                  +--> services/ (acesso e orquestração)
+                                  +--> ui/pages/ (telas)
+                                  +--> ui_* (artefatos derivados da interface)
 ```
 
-A interface chama as funções existentes:
-- `analytics.repository`: grava e consulta definições;
-- `analytics.conditions.evaluate_condition`: avalia Conditions;
-- `analytics.formulas.evaluate_formula`: calcula fórmulas;
-- `analytics.batch_analysis.run_study`: executa estudo, segmenta intervalos e gera Capsules;
-- `analytics.schema.create_analytics_schema`: garante as tabelas do motor analítico.
+A interface lê `process_samples` e `signal_mapping`. As definições e execuções analíticas usam o motor existente. Os resultados exploratórios próprios da interface são gravados em tabelas `ui_*`, separadas das tabelas brutas.
 
-A camada adicional de Golden Batch grava apenas duas tabelas próprias:
-- `ui_reference_profiles`;
-- `ui_reference_profile_points`.
+## 4. Instalação no Windows / PowerShell
 
-Essas tabelas são criadas pela interface, se necessário. Não altera as tabelas operacionais nem as tabelas analíticas já existentes.
-
-## 3. Arquivos adicionados
-
-| Arquivo | Responsabilidade |
-|---|---|
-| `dashboard.py` | Inicializa o Streamlit e direciona a navegação |
-| `requirements-ui.txt` | Dependências adicionais da interface |
-| `ui/layout.py` | Configuração visual e menu lateral |
-| `ui/components.py` | Componentes reutilizáveis para período e mensagens de erro |
-| `ui/pages/home.py` | Indicadores gerais e período de dados |
-| `ui/pages/signals.py` | Catálogo e tendência temporal dos sinais |
-| `ui/pages/cleansing.py` | Prévia de suavização e interpolação, sem gravar sobre a fonte |
-| `ui/pages/conditions.py` | Cadastro, edição e avaliação de Conditions |
-| `ui/pages/formulas.py` | Fórmulas matemáticas, sinais derivados e cadastro de indicadores |
-| `ui/pages/cycles.py` | Criação de estudos, detecção de intervalos e geração de Capsules |
-| `ui/pages/golden_batch.py` | Alinhamento temporal e perfil de referência |
-| `ui/pages/operations.py` | Comparação de uma Capsule com a banda de referência |
-| `ui/pages/organizer.py` | Consulta de estudos, definições e execuções |
-| `services/db.py` | Abertura controlada do DuckDB e introspecção de tabelas |
-| `services/catalog.py` | Leitura segura do catálogo e dos valores de sinais |
-| `services/analytics_service.py` | Adaptador para as APIs reais do motor `analytics/` |
-| `services/profile_service.py` | Alinhamento de Capsules, persistência de perfis e cálculo de desvios |
-| `diagnostics/check_ui.py` | Diagnóstico de tabelas e catálogo antes de abrir a interface |
-
-## 4. Instalação
-
-Abra o PowerShell na raiz do projeto:
+1. Faça uma cópia de segurança da pasta do projeto.
+2. Extraia o ZIP deste add-on na raiz de `analisador_pasteurizadores`.
+3. Quando o Windows perguntar, não substitua arquivos do projeto. Os caminhos deste pacote foram projetados para serem adicionais à versão-base enviada.
+4. Ative o ambiente virtual:
 
 ```powershell
 .\.venv-1\Scripts\Activate.ps1
-python -m pip install -r .equirements-ui.txt
 ```
 
-O pacote usa o `requirements.txt` original e instala apenas Streamlit, Plotly e NumPy como dependências adicionais.
-
-## 5. Diagnóstico antes da execução
-
-Com o ambiente virtual ativado:
+5. Instale as dependências da interface:
 
 ```powershell
-python .\diagnostics\check_ui.py
+python -m pip install -r .\requirements-ui.txt
 ```
 
-O diagnóstico verifica a existência de `cdc_events`, `process_samples` e `signal_mapping`, consulta o período armazenado e conta os sinais analíticos.
+`requirements-ui.txt` inclui o `requirements.txt` original e acrescenta Streamlit, Plotly e NumPy. O arquivo original de dependências não é substituído.
 
-Se `process_samples` ou `signal_mapping` estiverem ausentes, execute o processamento já existente no projeto:
+## 5. Diagnóstico e inicialização
+
+A partir da raiz do projeto:
 
 ```powershell
-python -m processing.process_samples
+python -m diagnostics.check_ui
+python -m diagnostics.smoke_test_ui
 ```
 
-Não execute esse processamento novamente se a transformação já estiver atualizada e validada, a menos que exista uma razão técnica para fazê-lo.
+O diagnóstico verifica o caminho do DuckDB, as tabelas de aquisição, período disponível e quantidade de sinais analíticos. O smoke test também valida dependências, consulta um sinal real e testa a função de limpeza em memória. Ambos são somente leitura em relação ao DuckDB.
 
-## 6. Executar a interface
+Verifique a sintaxe dos módulos adicionais:
+
+```powershell
+python -m compileall .\dashboard.py .\ui .\services .\diagnostics
+```
+
+Inicie a interface:
 
 ```powershell
 streamlit run dashboard.py
 ```
 
-O Streamlit exibirá o endereço local no terminal. Normalmente será `http://localhost:8501`.
+Abra o endereço local exibido pelo Streamlit, normalmente `http://localhost:8501`.
 
-A aquisição CDC continua tendo seu próprio ponto de entrada:
+## 6. Atenção: DuckDB e execução simultânea
+
+O DuckDB permite múltiplas leituras, mas a aplicação utiliza conexões de escrita para cadastrar Conditions, fórmulas, estudos e perfis. O coletor `app.py` mantém uma conexão de escrita.
+
+**Durante a primeira rodada de testes da interface, encerre o coletor com `Ctrl+C` antes de iniciar o Streamlit.** Não inicie duas instâncias escritoras sobre o mesmo arquivo DuckDB. Depois de terminar os testes, feche o Streamlit e reinicie `python app.py`.
+
+A interface abre conexões de leitura como `read_only=True` e abre conexão de escrita apenas nas ações que persistem configurações ou resultados.
+
+## 7. Como testar todas as funcionalidades
+
+Siga esta ordem para validar dependências de cada módulo.
+
+### Teste 1 — Signal Explorer
+
+1. Abra `Explorador de sinais`.
+2. Pesquise `TT07`.
+3. Defina o período disponível.
+4. Consulte tendência, estatísticas e exporte CSV.
+5. Confirme unidade, escala e comportamento com os dados do supervisório.
+
+### Teste 2 — Value Search
+
+1. Abra `Value Search`.
+2. Selecione `TT07`.
+3. Teste `Maior que`, `Menor que` e `Entre` com limites coerentes com a engenharia.
+4. Confira os horários retornados no gráfico e CSV.
+
+### Teste 3 — Signal Cleansing
+
+1. Selecione um sinal e período.
+2. Compare mediana móvel, média móvel, interpolação e Hampel.
+3. Observe a série original e a tratada.
+4. Salve a receita.
+5. Persista a série tratada na camada derivada.
+6. Confirme que `process_samples` não foi alterada. Os registros tratados aparecem em `ui_cleansing_runs` e `ui_cleansed_samples`.
+
+### Teste 4 — Conditions
+
+1. Crie uma Condition simples com o construtor visual.
+2. Crie uma Condition composta com duas ou mais regras em AND/OR.
+3. Se necessário, use o editor JSON para composições aninhadas ou NOT.
+4. Avalie a Condition no intervalo de dados escolhido.
+5. Verifique total de amostras, correspondências, percentual e prévia.
+
+Operadores suportados pelo motor: `greater_than`, `greater_equal`, `less_than`, `less_equal`, `equal`, `not_equal`, `between`, `is_null`, `is_not_null`, `and`, `or`, `not`.
+
+### Teste 5 — Fórmulas e indicadores
+
+1. Crie uma fórmula com dois sinais (por exemplo, diferença entre TT07 e TT06), respeitando a lógica do processo.
+2. Avalie a fórmula no período.
+3. Materialize o sinal derivado.
+4. Confira o registro em `ui_derived_signal_runs` e `ui_derived_signal_values`.
+5. Cadastre um indicador associado à fórmula e selecione a agregação desejada.
+
+Operadores matemáticos do motor: `add`, `subtract`, `multiply`, `divide`, `abs`, `sqrt`, `power`, `round`, `min`, `max`.
+
+### Teste 6 — Estudos e ciclos
+
+1. Selecione as Conditions que representam estados ou eventos de interesse.
+2. Configure o tipo de Capsule, lacuna máxima e intervalo de união.
+3. Associe indicadores, se existirem.
+4. Salve e execute o estudo.
+5. Registre o `run_id` e verifique status, intervalos, Capsules e indicadores.
+
+A qualidade da segmentação depende da definição correta das Conditions. Use sinais físicos e valide as regras com a operação; não classifique Produção apenas por uma única válvula ou pelo número de etapa do supervisório.
+
+### Teste 7 — Batch Detection
+
+1. Selecione uma execução.
+2. Confira os intervalos detectados e durações.
+3. Inspecione a linha do tempo por Condition.
+4. Exporte os intervalos para CSV.
+
+### Teste 8 — Capsules e alinhamento
+
+1. Filtre o tipo de Capsule.
+2. Selecione um sinal e pelo menos dois ciclos.
+3. Alinhe as curvas por percentual de duração.
+4. Compare perfis e exporte o conjunto alinhado.
+
+### Teste 9 — Golden Batch
+
+1. Selecione Capsules que representem ciclos aprovados e comparáveis.
+2. Escolha o sinal de referência.
+3. Defina resolução e largura da banda em σ.
+4. Construa e salve o perfil.
+5. Verifique média, mediana, desvio padrão e limites.
+
+Não misture ciclos de estados, produtos ou condições operacionais diferentes sem uma justificativa de engenharia.
+
+### Teste 10 — Deviation Search
+
+1. Selecione o Reference Profile.
+2. Selecione um ou mais ciclos para comparar.
+3. Defina o percentual de pontos fora da banda para classificar desvio relevante.
+4. Confira curva, pontos fora da banda e desvio máximo.
+
+### Teste 11 — Organizer
+
+Confira Studies, Conditions, Formulas, Indicators, Runs e receitas de limpeza. Exporte as definições para JSON para controle de versão e documentação.
+
+## 8. Arquivos adicionados
+
+```text
+dashboard.py
+requirements-ui.txt
+README-PLATAFORMA-ANALITICA.md
+LEIA-ME-ADDON.md
+services/
+  __init__.py
+  db.py
+  catalog.py
+  analytics_service.py
+  profile_service.py
+  workbench.py
+ui/
+  __init__.py
+  layout.py
+  components.py
+  pages/
+    __init__.py
+    home.py
+    signals.py
+    value_search.py
+    cleansing.py
+    conditions.py
+    formulas.py
+    cycles.py
+    batch_detection.py
+    alignment.py
+    golden_batch.py
+    operations.py
+    organizer.py
+diagnostics/
+  check_ui.py
+  smoke_test_ui.py
+```
+
+### Responsabilidade dos serviços
+
+- `services/db.py`: abre e fecha conexões DuckDB e verifica tabelas.
+- `services/catalog.py`: lê catálogo e amostras de sinais.
+- `services/analytics_service.py`: adapta os modelos/repositório/orquestrador do motor analítico existente.
+- `services/profile_service.py`: cria e compara Reference Profiles e curvas normalizadas de Capsules.
+- `services/workbench.py`: Value Search, limpeza, persistência de séries derivadas, consultas de intervalos e alinhamento.
+
+### Responsabilidade das telas
+
+- `home.py`: visão geral.
+- `signals.py`: Signal Explorer.
+- `value_search.py`: busca por critérios de valor.
+- `cleansing.py`: tratamento exploratório e receitas.
+- `conditions.py`: construtor visual e editor JSON de Conditions.
+- `formulas.py`: fórmulas, sinais derivados e indicadores.
+- `cycles.py`: definição e execução de estudos.
+- `batch_detection.py`: inspeção de intervalos de estado.
+- `alignment.py`: filtro de Capsules e alinhamento de ciclos.
+- `golden_batch.py`: perfis de referência.
+- `operations.py`: pesquisa retrospectiva de desvios.
+- `organizer.py`: inventário e exportação de ativos.
+
+## 9. Segurança e integridade
+
+- Nenhuma credencial é solicitada pela interface.
+- Não altere `.env` para executar o dashboard.
+- O add-on não executa comandos no Elipse E3 ou no PLC.
+- Não altera nem apaga `cdc_events`, `process_samples` ou `signal_mapping`.
+- As novas tabelas próprias da interface começam com `ui_`.
+- Não apague banco, tabelas, checkpoints ou histórico para testar a interface.
+- Faça backup do DuckDB antes de testes de gravação.
+
+## 10. Estado da implantação
+
+O pacote é uma implantação funcional de interface e fluxo analítico para testes integrados. A compilação sintática dos módulos adicionais é verificada antes da entrega. A validação final de execução deve ser feita no ambiente Windows do projeto, usando o DuckDB real, porque o arquivo de banco e o ambiente virtual local não acompanham o ZIP do código.
+
+Registre erros com: tela, ação, horário, mensagem completa, `run_id` (quando houver) e período de dados utilizado. Corrija os problemas em lote após percorrer a sequência de testes, evitando mudanças isoladas antes de conhecer o comportamento integrado.
+
+## 9. Cálculo discreto de sinais — integral e derivadas
+
+A área **Fórmulas e indicadores** agora inclui o bloco **Cálculo discreto — geração de sinais derivados**, separado das fórmulas algébricas existentes.
+
+### Operações disponíveis
+
+- **Integral acumulada:** integração numérica pela regra dos trapézios, usando o intervalo real entre timestamps. Exemplo: vazão em m³/h integrada em horas gera volume em m³.
+- **Derivada:** primeira até quinta ordem, com diferenças numéricas (`numpy.gradient`) e coordenadas temporais reais, inclusive para amostragem irregular.
+- **Segmentação por Condition:** calcula apenas enquanto a Condition estiver verdadeira; ao sair e voltar à condição, inicia novo segmento. A integral reinicia no valor inicial configurado.
+- **Proteção contra lacunas:** não calcula atravessando intervalos maiores que o gap máximo configurado; o próximo trecho inicia novo segmento.
+- **Valores inválidos:** nulos/NaN interrompem o segmento e não são interpolados automaticamente.
+- **Pré-visualização:** gráfico, tabela com valor original/derivado, contagem de amostras válidas e exportação CSV.
+- **Materialização:** salva metadados e valores em `ui_calculus_runs` e `ui_calculus_values`, sem adicionar colunas ou alterar `process_samples`.
+
+### Exemplos de aplicação
+
+- Integral de uma vazão: totalização de volume em um período, ciclo ou estado operacional.
+- Derivada de TT07: taxa instantânea aproximada de aquecimento/resfriamento em °C/min, caso a unidade temporal escolhida seja minuto e a unidade de origem seja °C.
+- Segunda derivada de temperatura: variação da taxa de aquecimento/resfriamento, com atenção especial à amplificação de ruído.
+
+### Cuidados de engenharia
+
+1. Selecione a unidade temporal coerente com a unidade de engenharia do sinal. Por exemplo, para vazão em m³/h, selecione **Hora** para obter volume em m³. Para vazão em L/min, selecione **Minuto** para obter litros.
+2. Informe manualmente a unidade de saída; o sistema não presume unidade física dos tags.
+3. Ajuste o gap máximo à frequência real de aquisição. Um limite muito baixo reinicia o cálculo excessivamente; um limite muito alto pode integrar através de períodos sem dados.
+4. Uma Condition selecionada segmenta o cálculo. Cada trecho verdadeiro descontínuo começa no valor inicial configurado; fora da Condition, o resultado fica nulo.
+5. Derivadas de ordem superior são sensíveis a ruído. Compare com a série original e avalie o Signal Cleansing antes de usar o resultado para conclusões de processo.
+6. O limite padrão de consulta é 250.000 amostras por execução. Para períodos maiores, divida a análise em intervalos menores.
+
+### Testes sintéticos
+
+Na raiz do projeto, com o ambiente virtual ativado:
 
 ```powershell
-python app.py
+python -m unittest discover -s .\diagnostics -p "test_calculus.py" -v
 ```
 
-### Atenção: concorrência do DuckDB
-
-O DuckDB em arquivo possui restrições de concorrência entre processos. O coletor `app.py` mantém uma conexão de escrita aberta durante sua execução. Portanto, **não presuma que o coletor e a interface possam acessar simultaneamente o mesmo arquivo DuckDB**.
-
-Para esta primeira versão, valide o acesso com o coletor parado. Caso o DuckDB informe que o arquivo está bloqueado, encerre a interface, confirme que o coletor foi encerrado corretamente e tente novamente. Não apague o banco nem os checkpoints para resolver bloqueio.
-
-Para operação contínua com aquisição e dashboard simultâneos, a evolução arquitetural recomendada é separar a escrita em um único processo/serviço e disponibilizar leitura por uma camada intermediária, ou migrar a persistência compartilhada para um banco servidor. Isso não foi implementado neste addon.
-
-## 7. Como usar cada tela
-
-### 7.1 Visão geral
-Mostra período disponível, total de amostras, amostras válidas, quantidade de sinais e Conditions cadastradas.
-
-### 7.2 Explorador de sinais
-Selecione um sinal, informe o intervalo de data/hora e consulte a tendência. O catálogo é lido de `signal_mapping`, mas somente tags que também existem como colunas em `process_samples` são exibidas.
-
-Preencha unidade, área, função e limites de engenharia no catálogo de acordo com a documentação do instrumento. A interface não inventa esses metadados.
-
-### 7.3 Preparação de sinais
-Aplica mediana móvel, média móvel ou interpolação linear para comparar o sinal original com uma prévia tratada. O resultado é temporário e não substitui a amostra histórica. A janela é expressa em quantidade de amostras, não em segundos.
-
-### 7.4 Conditions
-O editor aceita JSON estruturado conforme `analytics.conditions`. Exemplo de temperatura TT07 entre 98 e 103 °C:
-
-```json
-{
-  "operator": "and",
-  "conditions": [
-    {"operator": "greater_equal", "signal": "TT07", "value": 98},
-    {"operator": "less_equal", "signal": "TT07", "value": 103}
-  ]
-}
-```
-
-Operadores disponíveis: `greater_than`, `greater_equal`, `less_than`, `less_equal`, `equal`, `not_equal`, `between`, `is_null`, `is_not_null`, `and`, `or`, `not`.
-
-A avaliação considera somente amostras `quality_status='VALID'`. A definição é persistida no repositório do motor analítico.
-
-### 7.5 Fórmulas e sinais derivados
-O editor usa a estrutura recursiva de `analytics.formulas`. Exemplo:
-
-```json
-{
-  "operator": "subtract",
-  "left": {"signal": "TT07"},
-  "right": {"value": 100}
-}
-```
-
-Operadores disponíveis: `add`, `subtract`, `multiply`, `divide`, `abs`, `sqrt`, `power`, `round`, `min`, `max`.
-
-As fórmulas são avaliadas sob demanda. Indicadores podem ser associados a uma fórmula com agregações `mean`, `sum`, `min`, `max`, `count`, `first`, `last` ou `std`. O cálculo persistido de indicadores por Capsule ocorre quando o estudo é executado com os indicadores associados.
-
-### 7.6 Ciclos e Capsules
-Primeiro cadastre Conditions que descrevam os estados ou ciclos de interesse. Em seguida, crie um estudo, selecione as Conditions e execute o período.
-
-O motor `run_study` cria:
-- um registro em `study_runs`;
-- intervalos em `condition_intervals`;
-- Capsules em `capsules`;
-- valores de indicadores, quando o estudo tiver indicadores configurados.
-
-O parâmetro de lacuna máxima encerra um intervalo quando há uma interrupção de dados superior ao limite. O agrupamento de intervalos controla quando intervalos próximos podem compor uma Capsule.
-
-**Importante para o pasteurizador PET:** não classifique produção apenas pela válvula de envasadora aberta/fechada e não trate `STEP_NO_UHT` isoladamente como prova de estado físico. Use Conditions que cruzem sinais físicos validados. O arquivo `Mapeamento de condições pasteurizador PET.txt` é uma referência de processo; alguns critérios nele estão explicitamente marcados como pendentes de confirmação. Não transforme hipóteses em regras automáticas sem validação.
-
-### 7.7 Golden Batch / Reference Profile
-Selecione o sinal e duas ou mais Capsules representativas. O serviço alinha cada ciclo em 0–100% da duração, interpola os valores para uma grade comum e calcula média, mediana, desvio padrão e bandas de tolerância (média ± k desvios padrão).
-
-O perfil é salvo nas tabelas `ui_reference_profiles` e `ui_reference_profile_points`. Escolha ciclos de referência comparáveis: mesmo produto/receita e condições operacionais compatíveis. Não misture CIP, água/push e produção em um mesmo perfil.
-
-Com apenas uma Capsule, o desvio padrão fica zerado e as bandas coincidem com a curva média; por isso, prefira múltiplos ciclos comparáveis.
-
-### 7.8 Desvios e operação
-Selecione uma Capsule e um perfil. A tela alinha o ciclo e identifica os pontos fora da banda inferior/superior. O percentual exibido é a fração de pontos alinhados fora da banda, não uma probabilidade estatística nem um diagnóstico automático de falha.
-
-### 7.9 Organizer / Estudos
-Consulta definições cadastradas, estudos e as últimas execuções registradas em `study_runs`.
-
-## 8. Primeiro estudo recomendado — Nível 1
-
-Comece com segmentação de estados e rastreabilidade básica. Faça o cadastro e validação gradual de Conditions para:
-- Produção;
-- Recirculação de produto;
-- Água/Push;
-- CIP;
-- Parada.
-
-O mapeamento de processo fornecido indica sinais relevantes como TT07, TT08 e FT01, mas os limites dependentes de receita e os critérios de algumas etapas precisam ser confirmados. Antes de habilitar uma Condition como regra operacional, confira tendências, frequência de amostragem, qualidade e coerência com o histórico do supervisório.
-
-Não use esta primeira interface para atuar sobre válvulas, bombas, PLC ou permissivos de segurança.
-
-## 9. Limitações conhecidas desta versão
-
-1. A interface foi construída com base no código fonte enviado, mas precisa ser executada contra o `analytics.duckdb` real para validar nomes de colunas, conteúdo do catálogo e disponibilidade do arquivo.
-2. O pacote não contém cópia do banco DuckDB nem credenciais.
-3. Signal Cleansing é prévia exploratória; não persiste séries tratadas.
-4. Value Search é realizado por meio das Conditions e dos operadores disponíveis no motor; ainda não existe um editor visual de arrastar-e-soltar.
-5. Golden Batch é persistido em tabelas próprias do addon; não altera o schema original do motor.
-6. A comparação atual usa alinhamento linear de tempo normalizado; não implementa DTW nem alinhamento por eventos.
-7. A detecção de desvios é retrospectiva, não um serviço de alarme em tempo real.
-8. Não há inferência automática de lote, produto ou receita se esses dados não estiverem disponíveis/validados nas amostras.
-9. A execução simultânea com o coletor CDC não é garantida devido ao modelo de bloqueio do DuckDB em arquivo.
-
-## 10. Segurança e preservação
-
-- Não inclua `.env`, senhas, arquivos DuckDB, logs ou ambientes virtuais no controle de versão.
-- Não altere tabelas do SQL Server nem o CDC a partir da interface.
-- As telas usam apenas dados históricos e APIs analíticas.
-- Faça backup do DuckDB antes de executar estudos extensos ou operações de persistência analítica.
-- As definições e resultados criados pela interface são dados analíticos novos; os eventos CDC e as amostras originais não são reescritos.
-
-## 11. Ordem recomendada de validação
-
-1. `python diagnostics/check_ui.py`
-2. `streamlit run dashboard.py`
-3. Validar catálogo e tendência de TT07, TT08 e FT01.
-4. Criar uma Condition simples e avaliar o percentual de correspondência.
-5. Criar fórmula derivada e conferir os valores calculados.
-6. Criar estudo com uma Condition já validada e revisar os intervalos.
-7. Gerar Capsules e conferir início/fim no histórico.
-8. Selecionar ciclos equivalentes e gerar Reference Profile.
-9. Comparar uma Capsule independente com o perfil e revisar os desvios no gráfico e no processo.
-
-**Critério de aceite:** não considerar uma regra operacional confiável apenas porque a execução técnica terminou sem erro. A regra precisa produzir intervalos coerentes com as tendências e com o registro histórico do pasteurizador.
+Os testes cobrem integral constante, regra dos trapézios, derivada linear irregular, segunda derivada de uma função quadrática, gaps, reinício por Condition, NaN e timestamps duplicados. Eles não escrevem no DuckDB.
