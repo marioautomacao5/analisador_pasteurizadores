@@ -74,3 +74,5 @@ pip-wheel-metadata/
 
 
 *.code-workspace
+.env.central
+/data/equipment_analytics/

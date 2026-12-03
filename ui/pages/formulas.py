@@ -1,10 +1,10 @@
 import json
 import streamlit as st
 import plotly.express as px
-from services.db import database
-from services.catalog import catalog
-from services.analytics_service import definitions, put_formula, put_indicator, eval_formula
-from services.workbench import materialize_formula, list_derived_runs
+from services.remote import database
+from services.remote import catalog
+from services.remote import definitions, put_formula, put_indicator, eval_formula
+from services.remote import materialize_formula, list_derived_runs
 from ui.components import period, error
 
 OPS={"Soma":"add","Subtração":"subtract","Multiplicação":"multiply","Divisão":"divide","Valor absoluto":"abs","Raiz quadrada":"sqrt","Potência":"power","Arredondamento":"round","Mínimo":"min","Máximo":"max"}

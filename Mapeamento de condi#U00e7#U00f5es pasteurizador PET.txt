@@ -1,0 +1,44 @@
+Sinais pasteurizador PET
+
+Temperatura de Pasteurização	98º - 103ºC	TT07
+Limite de Segurança (Temp. mín. para esvaziamento)	95ºC	TT07
+Temperatura de Envase	15º - 35ºC	TT08
+Vazão 	12000 – 12500 L/h	FT01
+
+Estados pasteurizador PET
+            "PARADO" - Sem vazão - 0
+            "ENXÁGUE" - - 1
+            "AQUECIMENTO" - Vazão xxxx, derivada da TT07 positiva e alta, - 2
+            "ESTERILIZAÇÃO" - Vazão xxxx, TT07 na temperatura de vazão, CT indicando água - 3
+            "RESFRIAMENTO" - Vazão xxxx, derivada da TT07(confirmar) negativa e alta, - 4
+            "ESTABILIZAÇÃO" - Vazão xxxx, TT07 acima do SP de esterilização, esterilização por mais tempo que o parâmetro configurado para aquela receita - 5
+            "CICLO COM ÁGUA" - Vazão xxxx, CT indicando água, conjunto de válvulas - 6
+            "ESVAZIAMENTO TQ BLT" - Derivada negativa do LT_BTD, valor do LT_BTD abaixo do setpoint, mais alguma condição - 7 
+            "AGUARDANDO ENXÁGUE" - - 8
+            "TROCA DE TANQUE" - - 9
+            "DOSAGEM SODA" - V18 e V19 acionadas, tempo de V18 e V19 acionadas menor que o parâmetro da receita - 10
+            "CIRCULANDO SODA" - Derivada da CT variando após V18 e V19 terem sido abertas, tempo após etapa de dosagem < parâmetro, TTs acima dos respectivos SPs - 11
+            "ENXÁGUE SODA" -  - 12
+            "DOSAGEM ÁCIDO" - V20 e V21 acionadas, tempo de V20 e V21 acionadas menor que o parâmetro da receita - 13
+            "CIRCULANDO ÁCIDO" - Derivada da CT variando após V20 e V21 terem sido abertas, tempo após etapa de dosagem < parâmetro, TTs acima dos respectivos SPs - 14
+	    "ENXÁGUE ÁCIDO" - - 15
+            "PRIMEIRO ENXÁGUE" - - 16
+            "DOSAGEM SODA" - V18 e V19 acionadas, tempo de V18 e V19 acionadas menor que o parâmetro da receita - 17
+            "AGUARDANDO CICLO SODA" - Derivada da CT variando após V18 e V19 terem sido abertas, CT abaixo do parâmetro, tempo após etapa de dosagem < parâmetro, TTs acima dos respectivos SPs - 18
+            "CIRCULANDO SODA" - Derivada da CT variando após V18 e V19 terem sido abertas, tempo após etapa de dosagem < parâmetro, TTs acima dos respectivos SPs - 19
+            "AGUARDANDO ENXÁGUE" - - 20
+            "ENXÁGUE SODA" - - 21
+            "AGUARDANDO CICLO SODA" - - 22
+            "DOSAGEM ÁCIDO" - - 23
+            "AGUARDANDO CICLO ÁCIDO" - - 24
+            "CICLO ÁCIDO" - - 25
+            "AGUARDANDO ENXÁGUE" - - 26
+            "ENXÁGUE ÁCIDO" - - 27
+            "PRODUTO EMPURRANDO ÁGUA" - - 28
+            "RECIRCULANDO PRODUTO" - - 29
+            "AGUARDANDO ÁGUA EMPURRAR PRODUTO" - - 30
+            "ÁGUA EMPURRANDO PRODUTO" - - 31
+            "ENXÁGUE" - - 32
+            "RECIRCULANDO PRODUTO" - - 33
+            "PRODUÇÃO" - Vazao próximo do SP da receita, CT indicando produto, TT07 acima do limite mínimo, TT08 dentro da faixa indicada nos parâmetros da receita, pasteurizador estéril - 34
+            "AGUARDANDO PELA ÁGUA" - - 35

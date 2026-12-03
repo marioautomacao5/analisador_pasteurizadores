@@ -2,8 +2,8 @@ import streamlit as st
 import plotly.express as px
 import pandas as pd
 
-from services.db import database
-from services.catalog import catalog, values
+from services.remote import database
+from services.remote import catalog, values
 from ui.components import period, error
 
 

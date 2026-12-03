@@ -1,8 +1,8 @@
 import streamlit as st
 import plotly.express as px
-from services.db import database
-from services.catalog import catalog
-from services.workbench import value_search
+from services.remote import database
+from services.remote import catalog
+from services.remote import value_search
 from ui.components import period, error
 
 OPS = ["Maior que", "Maior ou igual", "Menor que", "Menor ou igual", "Igual", "Diferente", "Entre", "Nulo", "Não nulo"]

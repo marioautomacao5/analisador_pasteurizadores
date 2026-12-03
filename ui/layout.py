@@ -143,7 +143,8 @@ def navigation():
             "Visão geral",
             "Explorador de sinais",
             "Value Search",
-            "Signal Cleansing"
+            "Signal Cleansing",
+            "Séries derivadas e comparação"
         ],
         "Modelar processo": [
             "Conditions",

@@ -18,7 +18,7 @@ class Manager:
     def run(self):
         try:
             self.path.parent.mkdir(parents=True,exist_ok=True)
-            c=duckdb.connect(str(self.path))
+            c=duckdb.connect(str(self.path), config={"threads": "2", "memory_limit": "2GB", "preserve_insertion_order": "false"})
             c.execute("""CREATE TABLE IF NOT EXISTS cdc_events(event_key VARCHAR PRIMARY KEY, source_id VARCHAR NOT NULL, capture_instance VARCHAR NOT NULL, start_lsn BLOB, seqval BLOB, operation UTINYINT, update_mask BLOB, payload JSON, received_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""")
             c.execute("""CREATE TABLE IF NOT EXISTS acquisition_checkpoint(source_id VARCHAR, capture_instance VARCHAR, last_lsn BLOB, updated_at TIMESTAMP, PRIMARY KEY(source_id,capture_instance))""")
             self.ready.set_result(True)

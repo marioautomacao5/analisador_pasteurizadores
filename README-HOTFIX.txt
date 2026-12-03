@@ -1,0 +1,1 @@
+Stop central_service and Streamlit. Back up data and code. Extract over V3. Restart central_service and monitor /api/v3/status. No database deletion. Default analytics batch 500; optional ANALYTICS_BATCH_SIZE environment variable. SQL runtime not tested here.

@@ -1,8 +1,8 @@
 import json
 import streamlit as st
-from services.db import database
-from services.catalog import catalog
-from services.analytics_service import definitions, put_condition, eval_condition
+from services.remote import database
+from services.remote import catalog
+from services.remote import definitions, put_condition, eval_condition
 from ui.components import period, error
 
 OPS = ["greater_than", "greater_equal", "less_than", "less_equal", "equal", "not_equal", "between", "is_null", "is_not_null"]

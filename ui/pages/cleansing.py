@@ -1,8 +1,9 @@
 import streamlit as st
 import plotly.graph_objects as go
-from services.db import database
-from services.catalog import catalog, values
-from services.workbench import cleanse, save_cleansing_recipe, list_cleansing_recipes, persist_cleansed_series, list_cleansed_runs
+from services.remote import database
+from services.remote import catalog, values
+from services.workbench import cleanse
+from services.remote import save_cleansing_recipe, list_cleansing_recipes, persist_cleansed_series, list_cleansed_runs
 from ui.components import period, error
 
 def render():

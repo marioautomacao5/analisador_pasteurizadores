@@ -61,8 +61,8 @@ def calculate_discrete(df: pd.DataFrame, operation: str, *, order: int = 1,
         raise ValueError("Unidade temporal inválida.")
     if not np.isfinite(max_gap_seconds) or max_gap_seconds <= 0:
         raise ValueError("O gap máximo precisa ser maior que zero.")
-    if operation == "derivative" and (int(order) != order or order < 1 or order > 5):
-        raise ValueError("A ordem da derivada deve estar entre 1 e 5.")
+    if int(order) != order or order < 1 or order > 5:
+        raise ValueError("A ordem deve estar entre 1 e 5.")
     if operation == "integral" and not np.isfinite(initial_value):
         raise ValueError("Valor inicial da integral precisa ser finito.")
     if active_mask is None:
@@ -78,12 +78,9 @@ def calculate_discrete(df: pd.DataFrame, operation: str, *, order: int = 1,
         y = out.value.to_numpy(dtype=float)[idx]
         t = ts[idx] / seconds_per_unit
         if operation == "integral":
-            acc = float(initial_value)
-            result[idx[0]] = acc
-            for j in range(1, len(idx)):
-                dt = t[j] - t[j-1]
-                acc += 0.5 * (y[j-1] + y[j]) * dt
-                result[idx[j]] = acc
+            for _ in range(int(order)):
+                y = np.r_[float(initial_value), float(initial_value) + np.cumsum(0.5*(y[:-1]+y[1:])*np.diff(t))]
+            result[idx] = y
         else:
             d = y.copy()
             for _ in range(int(order)):
@@ -172,7 +169,7 @@ def persist_calculus_run(conn, *, name, signal, operation, result, unit=None,
     conn.execute("BEGIN")
     try:
         conn.execute("INSERT INTO ui_calculus_runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP)",
-            [rid,name,signal,operation,int(order) if operation=="derivative" else None,
+            [rid,name,signal,operation,int(order),
              time_unit,float(max_gap_seconds),condition_id,float(initial_value),unit,len(rows),
              int(result.value.notna().sum()),result.sample_timestamp.iloc[0],result.sample_timestamp.iloc[-1]])
         if rows: conn.executemany("INSERT INTO ui_calculus_values VALUES (?,?,?,?,?,?)",rows)

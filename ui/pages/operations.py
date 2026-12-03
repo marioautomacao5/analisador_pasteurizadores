@@ -1,7 +1,7 @@
 import streamlit as st
 import plotly.graph_objects as go
-from services.db import database
-from services.profile_service import capsules, list_profiles, compare
+from services.remote import database
+from services.remote import capsules, list_profiles, compare
 from services.workbench import deviation_summary
 from ui.components import error
 

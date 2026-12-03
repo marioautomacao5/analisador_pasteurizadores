@@ -1,8 +1,8 @@
 import json
 import streamlit as st
-from services.db import database
-from services.analytics_service import definitions
-from services.workbench import list_runs, list_cleansing_recipes
+from services.remote import database
+from services.remote import definitions
+from services.remote import list_runs, list_cleansing_recipes
 from ui.components import error
 
 def render():

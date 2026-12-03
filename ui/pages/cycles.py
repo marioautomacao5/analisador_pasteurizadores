@@ -1,7 +1,7 @@
 import streamlit as st
-from services.db import database
-from services.analytics_service import definitions, put_study, run
-from services.workbench import capsules_for_run, list_runs
+from services.remote import database
+from services.remote import definitions, put_study, run
+from services.remote import capsules_for_run, list_runs
 from ui.components import period, error
 
 def render():
@@ -12,7 +12,7 @@ def render():
         conds=[x for x in d["conditions"] if x["active"]]; indicators=[x for x in d["indicators"] if x["active"]]
         if not conds: st.warning("Cadastre Conditions antes de criar um estudo."); return
         with st.form("study_run_form"):
-            a,b=st.columns(2); sid=a.text_input("ID do estudo","ESTUDO_CICLOS_PET"); name=b.text_input("Nome","Segmentação de ciclos PET")
+            a,b=st.columns(2); sid=a.text_input("ID do estudo","ESTUDO_CICLOS"); name=b.text_input("Nome","Segmentação de ciclos")
             description=st.text_area("Objetivo do estudo", "Segmentação de estados e rastreabilidade de ciclos")
             selected=st.multiselect("Conditions que definem estados / ciclos",[x["condition_id"] for x in conds],default=[x["condition_id"] for x in conds])
             selected_ind=st.multiselect("Indicadores a calcular por Capsule",[x["indicator_id"] for x in indicators])

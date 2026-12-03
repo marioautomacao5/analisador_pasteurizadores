@@ -1,0 +1,129 @@
+"""Materialização incremental isolada por equipamento; executada na fila do Manager."""
+import os
+import json
+import logging
+import threading
+import duckdb
+from central_service import config
+from processing.signal_mapping import create_signal_mapping_table
+from processing.process_samples import CONTROL_COLUMNS, quote_identifier as qi, quote_sql_string as qs
+from analytics.schema import create_analytics_schema
+
+ROOT = config.ROOT / 'data' / 'equipment_analytics'
+BATCH = max(1, int(os.getenv("ANALYTICS_BATCH_SIZE", "500")))
+
+def source_path(source):
+    if source not in {s['source_id'] for s in config.SOURCES}:
+        raise ValueError('Equipamento desconhecido')
+    ROOT.mkdir(parents=True, exist_ok=True)
+    return ROOT / (source + '.duckdb')
+
+def initialize(c):
+    create_signal_mapping_table(c)
+    c.execute('''CREATE TABLE IF NOT EXISTS process_samples(event_key VARCHAR PRIMARY KEY,
+        source_start_lsn BLOB, source_seqval BLOB, source_operation UTINYINT,
+        received_at TIMESTAMP, source_timestamp VARCHAR, sample_timestamp TIMESTAMP,
+        quality_status VARCHAR, processed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)''')
+    create_analytics_schema(c)
+
+def sync_batch(raw, source):
+    raw.execute('CREATE TABLE IF NOT EXISTS analytics_processed(event_key VARCHAR PRIMARY KEY)')
+    rows = raw.execute('''SELECT e.event_key,e.start_lsn,e.seqval,e.operation,e.received_at,e.payload
+        FROM cdc_events e ANTI JOIN analytics_processed p ON e.event_key=p.event_key
+        WHERE e.source_id=? AND e.operation IN (2,4) ORDER BY e.received_at,e.event_key LIMIT ?''', [source,min(BATCH,100) if source=="SIG01" else BATCH]).fetchall()
+    with duckdb.connect(str(source_path(source)), config={
+        'threads': '1' if source=='SIG01' else '2', 'memory_limit': '2GB', 'preserve_insertion_order': 'false'
+    }) as c:
+        initialize(c)
+        if not rows: return 0
+        c.execute('BEGIN')
+        try:
+            c.execute('CREATE TEMP TABLE incoming(event_key VARCHAR,start_lsn BLOB,seqval BLOB,operation UTINYINT,received_at TIMESTAMP,payload JSON)')
+            # DataFrame registration avoids per-row DuckDB inserts.
+            import pandas as pd
+            frame=pd.DataFrame([(r[0],bytes(r[1]),bytes(r[2]),*r[3:]) for r in rows],columns=['event_key','start_lsn','seqval','operation','received_at','payload'])
+            c.register('incoming_frame',frame)
+            c.execute('INSERT INTO incoming SELECT * FROM incoming_frame')
+            c.unregister('incoming_frame')
+            inventory=c.execute('SELECT j.key,list(DISTINCT j.type) FROM incoming e,json_each(e.payload) j GROUP BY j.key').fetchall()
+            columns={r[1].lower():(r[1],r[2]) for r in c.execute("PRAGMA table_info('process_samples')").fetchall()}
+            tags=[]
+            reserved={x.lower() for x in CONTROL_COLUMNS+['processed_at']}
+            for tag,types in inventory:
+                if tag.lower() in reserved: continue
+                types=set(types)-{'NULL'}
+                dtype='DOUBLE' if types <= {'DOUBLE','BIGINT','UBIGINT','BOOLEAN'} else 'VARCHAR'
+                if tag.lower() in columns:
+                    actual,old=columns[tag.lower()]
+                    if actual!=tag: raise ValueError('Tags diferem apenas por maiúsculas: '+tag)
+                    # Preserve existing numeric types unless incoming data needs promotion.
+                    if not types: dtype=old
+                    if old != dtype and old != 'VARCHAR':
+                        c.execute(f'ALTER TABLE process_samples ALTER COLUMN {qi(tag)} TYPE {dtype}')
+                    elif old=='VARCHAR': dtype=old
+                else:
+                    c.execute(f'ALTER TABLE process_samples ADD COLUMN {qi(tag)} {dtype}')
+                    columns[tag.lower()]=(tag,dtype)
+                c.execute('''INSERT INTO signal_mapping(tag_name,data_type,source_json_types,is_analytical,source,updated_at)
+                    VALUES (?,?,?,?,?,now()) ON CONFLICT(tag_name) DO UPDATE SET data_type=excluded.data_type,
+                    source_json_types=excluded.source_json_types,updated_at=excluded.updated_at''',
+                    [tag,dtype,','.join(sorted(types)),not tag.lower().endswith('_quality') and tag.lower()!='e3timestamp',source])
+                tags.append((tag,dtype))
+            # Deduplicate narrow keys before constructing the wide sample frame.
+            accepted = {r[0] for r in c.execute("""SELECT e.event_key FROM incoming e
+                ANTI JOIN process_samples p ON p.event_key=e.event_key
+                ANTI JOIN process_samples legacy ON legacy.source_start_lsn=e.start_lsn
+                    AND legacy.source_seqval=e.seqval AND legacy.source_operation=e.operation""").fetchall()}
+            stamp_tag=next((t for t,_ in inventory if t.lower()=='e3timestamp'),'E3TimeStamp')
+            def scalar(v):
+                if v is None: return None
+                if isinstance(v,str): return v
+                return json.dumps(v,ensure_ascii=False,separators=(',',':'))
+            records=[]
+            for r in rows:
+                if r[0] not in accepted: continue
+                payload=json.loads(r[5])
+                values=[r[0],bytes(r[1]),bytes(r[2]),r[3],r[4],scalar(payload.get(stamp_tag))]
+                for tag,dtype in tags:
+                    v=payload.get(tag)
+                    values.append(('1' if v else '0') if dtype=='DOUBLE' and isinstance(v,bool) else scalar(v))
+                records.append(values)
+            if records:
+                # Parse each JSON object once, not once per signal/expression.
+                # Internal names avoid collisions with actual signal names.
+                internal=[f'v{i}' for i in range(6+len(tags))]
+                wide=pd.DataFrame(records,columns=internal)
+                c.register('wide_batch',wide)
+                try:
+                    stamp='TRY_CAST(v5 AS TIMESTAMP)'
+                    expr=['v0','v1','v2','v3','v4','CAST(v5 AS VARCHAR)',stamp,
+                          f"CASE WHEN {stamp} IS NULL THEN 'INVALID_TIMESTAMP' ELSE 'VALID' END"]
+                    for i,(_,dtype) in enumerate(tags,6):
+                        expr.append(f'TRY_CAST(v{i} AS {dtype})')
+                    names=','.join(qi(x) for x in CONTROL_COLUMNS+[t for t,_ in tags])
+                    c.execute(f"INSERT INTO process_samples ({names}) SELECT {','.join(expr)} FROM wide_batch ON CONFLICT DO NOTHING")
+                finally:
+                    c.unregister('wide_batch')
+            c.execute('COMMIT')
+        except Exception:
+            c.execute('ROLLBACK'); raise
+    # Mark only after the analytical transaction commits; replay is idempotent.
+    import pandas as pd
+    raw.register('processed_batch',pd.DataFrame({'event_key':[r[0] for r in rows]}))
+    try: raw.execute('INSERT INTO analytics_processed SELECT event_key FROM processed_batch ON CONFLICT DO NOTHING')
+    finally: raw.unregister('processed_batch')
+    return len(rows)
+
+class Processor:
+    def __init__(self,manager):
+        self.manager=manager; self.stop=threading.Event(); self.thread=threading.Thread(target=self.run,daemon=True)
+    def start(self): self.thread.start()
+    def close(self): self.stop.set(); self.thread.join()
+    def run(self):
+        while not self.stop.is_set():
+            count=0
+            for s in config.SOURCES:
+                if self.stop.is_set(): break
+                try: count+=self.manager.call(lambda c:sync_batch(c,s['source_id']))
+                except Exception: logging.exception('Processamento %s',s['source_id'])
+            self.stop.wait(0.2 if count else 5)

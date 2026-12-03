@@ -1,14 +1,10 @@
 import streamlit as st
 import plotly.express as px
 
-from services.db import database
-from services.catalog import catalog
-from services.analytics_service import definitions
-from services.calculus import (
-    calculate_from_database,
-    persist_calculus_run,
-    list_calculus_runs,
-)
+from services.remote import database
+from services.remote import catalog
+from services.remote import definitions
+from services.remote import calculate_from_database, persist_calculus_run, list_calculus_runs
 from ui.components import period, error
 
 
@@ -21,7 +17,7 @@ def _render_calculus(tags, conditions):
         signal=b.selectbox("Sinal de origem",tags,key="calc_source")
         operation=c.selectbox("Operação",["Integral acumulada","Derivada"])
         d,e,f=st.columns(3)
-        order=d.selectbox("Ordem da derivada",[1,2,3,4,5],disabled=operation!="Derivada")
+        order=d.selectbox("Ordem do cálculo",[1,2,3,4,5])
         time_unit=e.selectbox("Unidade de tempo",["seconds","minutes","hours"],index=1,format_func=lambda x:{"seconds":"Segundo","minutes":"Minuto","hours":"Hora"}[x])
         max_gap=f.number_input("Gap máximo entre amostras (s)",min_value=1.0,max_value=86400.0,value=300.0,step=30.0)
         g,h,i=st.columns(3)

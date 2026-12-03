@@ -1,8 +1,8 @@
 import streamlit as st
 import plotly.graph_objects as go
-from services.db import database
-from services.catalog import catalog
-from services.workbench import capsules_for_run, aligned_capsule_curves
+from services.remote import database
+from services.remote import catalog
+from services.remote import capsules_for_run, aligned_capsule_curves
 from ui.components import error
 
 def render():

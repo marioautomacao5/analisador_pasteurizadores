@@ -3,18 +3,24 @@ from fastapi import FastAPI,HTTPException
 from central_service import config
 from central_service.database.manager import Manager
 from central_service.workers.acquisition import Workers
+from central_service.analytics_store import Processor
+from central_service.analysis_api import router
 @asynccontextmanager
 async def lifespan(app):
     m=Manager(config.PATH)
     w=Workers(m)
     app.state.manager=m
+    processor=Processor(m)
     try:
+        processor.start()
         if config.ENABLED: w.start()
         yield
     finally:
         w.close()
+        processor.close()
         m.close()
 app=FastAPI(title="Pasteurização Central",lifespan=lifespan)
+app.include_router(router)
 @app.get("/health")
 def health():
     return {"status":"ok","acquisition_enabled":config.ENABLED}

@@ -1,7 +1,7 @@
 import streamlit as st
 import plotly.express as px
-from services.db import database
-from services.workbench import list_runs, intervals_for_run
+from services.remote import database
+from services.remote import list_runs, intervals_for_run
 from ui.components import error
 
 def render():
