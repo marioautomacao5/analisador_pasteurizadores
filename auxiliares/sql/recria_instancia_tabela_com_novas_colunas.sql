@@ -22,3 +22,9 @@ GO
 EXEC sys.sp_cdc_get_captured_columns
     @capture_instance = N'dbo_PZ_PET';
 GO
+
+--Reinicia o checkpoint do CDC
+SELECT
+    sys.fn_cdc_get_min_lsn('dbo_PZ_PET') AS min_lsn,
+    sys.fn_cdc_get_max_lsn() AS max_lsn;
+GO

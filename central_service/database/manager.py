@@ -1,0 +1,72 @@
+import hashlib, json, queue, threading
+from concurrent.futures import Future
+import duckdb
+
+def event_key(source, capture, lsn, seq, op):
+    return hashlib.sha256(json.dumps([source,capture,bytes(lsn).hex(),bytes(seq).hex(),int(op)]).encode()).hexdigest()
+
+class Manager:
+    def __init__(self,path):
+        self.q=queue.Queue()
+        self.ready=Future()
+        self.lock=threading.Lock()
+        self.closed=False
+        self.path=path
+        self.thread=threading.Thread(target=self.run,daemon=True)
+        self.thread.start()
+        self.ready.result()
+    def run(self):
+        try:
+            self.path.parent.mkdir(parents=True,exist_ok=True)
+            c=duckdb.connect(str(self.path))
+            c.execute("""CREATE TABLE IF NOT EXISTS cdc_events(event_key VARCHAR PRIMARY KEY, source_id VARCHAR NOT NULL, capture_instance VARCHAR NOT NULL, start_lsn BLOB, seqval BLOB, operation UTINYINT, update_mask BLOB, payload JSON, received_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)""")
+            c.execute("""CREATE TABLE IF NOT EXISTS acquisition_checkpoint(source_id VARCHAR, capture_instance VARCHAR, last_lsn BLOB, updated_at TIMESTAMP, PRIMARY KEY(source_id,capture_instance))""")
+            self.ready.set_result(True)
+        except Exception as e:
+            self.ready.set_exception(e)
+            return
+        try:
+            while True:
+                item=self.q.get()
+                if item is None: break
+                fn,f=item
+                try: f.set_result(fn(c))
+                except Exception as e: f.set_exception(e)
+        finally: c.close()
+    def call(self,fn):
+        with self.lock:
+            if self.closed: raise RuntimeError("Banco encerrado")
+            f=Future()
+            self.q.put((fn,f))
+        return f.result()
+    def checkpoint(self,s,k):
+        row=self.call(lambda c:c.execute("SELECT last_lsn FROM acquisition_checkpoint WHERE source_id=? AND capture_instance=?",[s,k]).fetchone())
+        return bytes(row[0]) if row else None
+    def save(self,s,k,lsn):
+        def work(c):
+            c.execute("INSERT INTO acquisition_checkpoint VALUES (?,?,?,now()) ON CONFLICT(source_id,capture_instance) DO UPDATE SET last_lsn=excluded.last_lsn,updated_at=excluded.updated_at",[s,k,lsn])
+        self.call(work)
+    def ingest(self,s,k,rows):
+        records=[]
+        for r in rows:
+            l,q,o=bytes(r["__$start_lsn"]),bytes(r["__$seqval"]),int(r["__$operation"])
+            payload=json.dumps({a:b for a,b in r.items() if not a.startswith("__$")},default=str,ensure_ascii=False,allow_nan=False)
+            records.append((event_key(s,k,l,q,o),s,k,l,q,o,r.get("__$update_mask"),payload))
+        def work(c):
+            c.execute("BEGIN")
+            try:
+                c.executemany("INSERT INTO cdc_events(event_key,source_id,capture_instance,start_lsn,seqval,operation,update_mask,payload) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",records)
+                c.execute("COMMIT")
+            except Exception:
+                c.execute("ROLLBACK")
+                raise
+        if records: self.call(work)
+    def status(self):
+        def work(c):
+            return {"database":str(self.path),"events":c.execute("SELECT count(*) FROM cdc_events").fetchone()[0],"sources":[dict(source_id=s,events=n) for s,n in c.execute("SELECT source_id,count(*) FROM cdc_events GROUP BY source_id").fetchall()],"checkpoints":[dict(source_id=s,capture_instance=k,last_lsn=l,updated_at=str(t)) for s,k,l,t in c.execute("SELECT source_id,capture_instance,hex(last_lsn),updated_at FROM acquisition_checkpoint").fetchall()]}
+        return self.call(work)
+    def close(self):
+        with self.lock:
+            self.closed=True
+            self.q.put(None)
+        self.thread.join()

@@ -1,0 +1,26 @@
+[
+  {
+    "source_id": "PET",
+    "database": "BD_Instrumentos_PZ_PET",
+    "capture_instance": "dbo_PZ_PET",
+    "enabled": true
+  },
+  {
+    "source_id": "SIG01",
+    "database": "BD_Instrumentos_PZ_SIG_01",
+    "capture_instance": "dbo_PZ_SIG_01",
+    "enabled": true
+  },
+  {
+    "source_id": "SIG02",
+    "database": "BD_Instrumentos_PZ_SIG_02",
+    "capture_instance": "dbo_PZ_SIG_02",
+    "enabled": true
+  },
+  {
+    "source_id": "SIG03",
+    "database": "BD_Instrumentos_PZ_SIG_03",
+    "capture_instance": "dbo_PZ_SIG_03",
+    "enabled": true
+  }
+]
