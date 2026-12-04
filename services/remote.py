@@ -14,8 +14,8 @@ def sources():
 def database(read_only=False):
     yield SOURCE.get()
 
-def invoke(source,operation,*args,**kwargs):
-    r=requests.post(f'{URL}/api/v3/{source}/{operation}',json={'args':encode(args),'kwargs':encode(kwargs)},timeout=600)
+def invoke(source,api_operation,*args,**kwargs):
+    r=requests.post(f'{URL}/api/v3/{source}/{api_operation}',json={'args':encode(args),'kwargs':encode(kwargs)},timeout=600)
     if not r.ok: raise RuntimeError(r.json().get('detail',r.text))
     return decode(r.json())
 
