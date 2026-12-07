@@ -37,25 +37,8 @@ def _get_available_signals(conn: duckdb.DuckDBPyConnection) -> set[str]:
     Retorna somente os sinais analíticos existentes em process_samples.
     """
 
-    catalog_signals = {
-        row[0]
-        for row in conn.execute("""
-            SELECT tag_name
-            FROM signal_mapping
-            WHERE is_analytical = TRUE
-        """).fetchall()
-    }
-
-    sample_columns = {
-        row[0]
-        for row in conn.execute("""
-            SELECT column_name
-            FROM information_schema.columns
-            WHERE table_name = 'process_samples'
-        """).fetchall()
-    }
-
-    available = catalog_signals.intersection(sample_columns)
+    from services.catalog import catalog
+    available = {r["tag_name"] for r in catalog(conn, True)}
 
     if not available:
         raise ValueError(
@@ -353,7 +336,7 @@ def evaluate_condition(
 
             MAX(sample_timestamp) AS last_timestamp
 
-        FROM process_samples
+        FROM analytical_samples
 
         WHERE {where_clause}
         """,
@@ -384,7 +367,7 @@ def evaluate_condition(
                 sample_timestamp,
                 COALESCE(({sql_expression}), FALSE) AS condition_result
 
-            FROM process_samples
+            FROM analytical_samples
 
             WHERE {where_clause}
 

@@ -17,7 +17,7 @@ def raw_values(c,signal,start=None,end=None,limit=50000):
     from services.catalog import catalog
     from processing.process_samples import quote_identifier
     if signal not in {r['tag_name'] for r in catalog(c)}: raise ValueError('Sinal desconhecido')
-    q=f'SELECT sample_timestamp,{quote_identifier(signal)} AS value FROM process_samples WHERE quality_status=\'VALID\''
+    q=f'SELECT sample_timestamp,{quote_identifier(signal)} AS value FROM analytical_samples WHERE quality_status=\'VALID\''
     params=[]
     if start is not None: q+=' AND sample_timestamp>=?'; params.append(start)
     if end is not None: q+=' AND sample_timestamp<=?'; params.append(end)
@@ -25,6 +25,7 @@ def raw_values(c,signal,start=None,end=None,limit=50000):
 
 def update_metadata(c,tag,description,unit,area,function):
     if tag not in {r['tag_name'] for r in catalog.catalog(c)}: raise ValueError('Sinal desconhecido')
+    if tag.startswith('DER_'): raise ValueError('Metadados de execução derivada são imutáveis.')
     c.execute('UPDATE signal_mapping SET description=?,unit=?,process_area=?,signal_function=?,updated_at=now() WHERE tag_name=?',[description,unit,area,function,tag])
 
 OPERATIONS.update(count_capsules=count_capsules,derived_values=derived_values,raw_values=raw_values,update_metadata=update_metadata)
@@ -38,7 +39,16 @@ def invoke(source:str,operation:str,body:dict,request:Request):
         def work(raw):
             with duckdb.connect(str(path),config={'threads':'1','memory_limit':'2GB','preserve_insertion_order':'false'}) as c:
                 initialize(c)
-                return OPERATIONS[operation](c,*args,**kwargs)
+                from services.derived_catalog import prepare
+                prepare(c)
+                result=OPERATIONS[operation](c,*args,**kwargs)
+                if operation=="catalog":
+                    for item in result:
+                        item["equipment_id"]=source
+                        item["signal_id"]=source+":"+item["tag_name"]
+                        item["root_signal_ids"]=[source+":"+t for t in item.get("root_signals",[item["tag_name"]])]
+                        item["parent_signal_ids"]=[source+":"+t for t in item.get("parent_signals",[])]
+                return result
         return encode(request.app.state.manager.call(work))
     except Exception as e: raise HTTPException(400,str(e)) from e
 

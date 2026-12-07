@@ -11,6 +11,7 @@ def setup():
 
     st.markdown("""
     <style>
+
     /* Fundo geral */
     .stApp {
         background-color: #101820;
@@ -20,9 +21,6 @@ def setup():
     /* Menu lateral */
     [data-testid="stSidebar"] {
         background-color: #17232d;
-    }
-
-    [data-testid="stSidebar"] * {
         color: #e8eef2;
     }
 
@@ -35,9 +33,62 @@ def setup():
         color: #f1f5f9 !important;
     }
 
+    /* Seletor de equipamento — fundo claro */
+    [data-testid="stSidebar"] [data-testid="stSelectbox"]
+    [data-baseweb="select"] > div {
+        background-color: #f0f0f0 !important;
+        border-color: #c5c5c5 !important;
+    }
+
+    /* Seletor de equipamento — texto preto */
+    [data-testid="stSidebar"] [data-testid="stSelectbox"]
+    [data-baseweb="select"],
+    [data-testid="stSidebar"] [data-testid="stSelectbox"]
+    [data-baseweb="select"] * {
+        color: #000000 !important;
+        -webkit-text-fill-color: #000000 !important;
+        opacity: 1 !important;
+    }
+
+    /* Texto do valor selecionado */
+    [data-testid="stSidebar"] [data-testid="stSelectbox"]
+    [data-baseweb="select"] input,
+    [data-testid="stSidebar"] [data-testid="stSelectbox"]
+    [data-baseweb="select"] span,
+    [data-testid="stSidebar"] [data-testid="stSelectbox"]
+    [data-baseweb="select"] div {
+        color: #000000 !important;
+        -webkit-text-fill-color: #000000 !important;
+    }
+
+    /* Seta do seletor */
+    [data-testid="stSidebar"] [data-testid="stSelectbox"] svg {
+        color: #000000 !important;
+        fill: #000000 !important;
+    }
+
+    /* Lista suspensa dos seletores */
+    [data-baseweb="popover"] [role="listbox"] {
+        background-color: #f0f0f0 !important;
+    }
+
+    [data-baseweb="popover"] [role="option"],
+    [data-baseweb="popover"] [role="option"] * {
+        color: #000000 !important;
+        -webkit-text-fill-color: #000000 !important;
+    }
+
+    [data-baseweb="popover"] [role="option"]:hover {
+        background-color: #dbe5ec !important;
+    }
+
     /* Opções de navegação */
-    [data-testid="stSidebar"] [role="radiogroup"] label {
+    [data-testid="stSidebar"] [role="radiogroup"] label,
+    [data-testid="stSidebar"] [role="radiogroup"] label * {
         color: #e8eef2 !important;
+    }
+
+    [data-testid="stSidebar"] [role="radiogroup"] label {
         background-color: transparent;
         border-radius: 6px;
         padding: 5px 8px;
@@ -47,31 +98,36 @@ def setup():
         background-color: #263b49;
     }
 
-    /* Texto dos botões */
-    .stButton > button {
+    /* Botões comuns e botões de formulários */
+    .stButton > button,
+    .stFormSubmitButton > button {
         color: #f1f5f9 !important;
         background-color: #263b49 !important;
         border: 1px solid #456071 !important;
         border-radius: 7px;
     }
 
-    .stButton > button:hover {
+    .stButton > button:hover,
+    .stFormSubmitButton > button:hover {
         color: #ffffff !important;
         background-color: #345266 !important;
         border-color: #6b91a5 !important;
     }
 
-    .stButton > button:focus {
+    .stButton > button:focus,
+    .stFormSubmitButton > button:focus {
         color: #ffffff !important;
         border-color: #79b8d0 !important;
     }
 
-
-    /* Valores e títulos dos cards de indicadores */
+    /* Cards de indicadores */
     [data-testid="stMetric"] {
         background-color: #17232d !important;
+        padding: 12px;
+        border-radius: 8px;
     }
 
+    /* Valores e títulos dos indicadores */
     [data-testid="stMetricLabel"],
     [data-testid="stMetricLabel"] *,
     [data-testid="stMetricValue"],
@@ -113,16 +169,10 @@ def setup():
         opacity: 1 !important;
     }
 
-    /* Cabeçalhos e textos dos grupos de navegação */
-    [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p {
+    /* Cabeçalhos dos grupos de navegação */
+    [data-testid="stSidebar"]
+    [data-testid="stMarkdownContainer"] p {
         color: #f1f5f9 !important;
-    }
-
-    /* Indicadores */
-    [data-testid="stMetric"] {
-        background: #17232d;
-        padding: 12px;
-        border-radius: 8px;
     }
 
     /* Expanders */
@@ -130,9 +180,9 @@ def setup():
         border: 1px solid #30414e;
         border-radius: 8px;
     }
+
     </style>
     """, unsafe_allow_html=True)
-
 
 def navigation():
     st.sidebar.title("PASTEURIZAÇÃO")
@@ -159,7 +209,8 @@ def navigation():
         ],
         "Operar e organizar": [
             "Deviation Search",
-            "Organizer", "Armazenamento"
+            "Organizer",
+            "Armazenamento"
         ]
     }
 

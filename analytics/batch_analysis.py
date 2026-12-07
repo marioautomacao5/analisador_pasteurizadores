@@ -165,7 +165,7 @@ def _get_source_period(
             MIN(sample_timestamp) AS source_start,
             MAX(sample_timestamp) AS source_end,
             COUNT(*) AS rows_processed
-        FROM process_samples
+        FROM analytical_samples
         WHERE {where_clause}
     """
 

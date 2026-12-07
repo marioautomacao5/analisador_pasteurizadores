@@ -1,0 +1,7 @@
+AJ-016 a AJ-021 — gráficos Plotly
+Extraia na raiz do projeto. Pare somente o Streamlit. Execute:
+python apply_chart_patch.py
+python -m compileall -q ui
+python -m streamlit run dashboard.py --server.address 127.0.0.1 --server.port 8501
+O instalador altera apenas chamadas st.plotly_chart nas nove páginas e cria backups .py.pre_chart_patch. Não substitui os arquivos completos. Esperado: 11 chamadas na versão informada.
+A legenda nativa mantém clique e duplo clique. A legenda de controles abaixo do gráfico tem seletor de cor e checkbox por série. Alterações locais no navegador, sem consultas. Preferências não sobrevivem à reconstrução do iframe. Plotly JS vem do pacote instalado, sem CDN. O componente HTML pode ter diferenças de tema e dimensionamento. Não há suporte a callbacks de seleção do Streamlit; nenhuma das chamadas informadas usa callbacks. Testar no ambiente real. Para desfazer, restaurar backups e remover ui/chart_controls.py.

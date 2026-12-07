@@ -442,7 +442,7 @@ def evaluate_formula(
             SELECT
                 {sql_expression} AS calculated_value
 
-            FROM process_samples ps
+            FROM analytical_samples ps
 
             WHERE {where_clause}
         ) calculated
@@ -470,7 +470,7 @@ def evaluate_formula(
                 ps.sample_timestamp,
                 {sql_expression} AS calculated_value
 
-            FROM process_samples ps
+            FROM analytical_samples ps
 
             WHERE {where_clause}
 

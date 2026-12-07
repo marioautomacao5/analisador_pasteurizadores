@@ -20,8 +20,9 @@ def capsule_curve(conn,cid,signal,n=101):
     if signal not in {x["tag_name"] for x in catalog(conn)}: raise ValueError("Sinal inválido.")
     cap=conn.execute("SELECT start_timestamp,end_timestamp FROM capsules WHERE capsule_id=?",[cid]).fetchone()
     if not cap: raise ValueError("Capsule não encontrada.")
-    q=f'SELECT sample_timestamp,TRY_CAST("{signal.replace(chr(34),chr(34)*2)}" AS DOUBLE) FROM process_samples WHERE sample_timestamp BETWEEN ? AND ? AND quality_status=\'VALID\' ORDER BY sample_timestamp'
+    q=f'SELECT sample_timestamp,TRY_CAST("{signal.replace(chr(34),chr(34)*2)}" AS DOUBLE) FROM analytical_samples WHERE sample_timestamp BETWEEN ? AND ? AND quality_status=\'VALID\' ORDER BY sample_timestamp'
     df=conn.execute(q,[cap[0],cap[1]]).df()
+    if signal.startswith("DER_") and df.iloc[:,1].isna().any(): raise ValueError("Série derivada sem cobertura integral da cápsula; selecione uma cápsula coberta.")
     if len(df)<2: raise ValueError("Capsule sem amostras suficientes.")
     elapsed=(df.iloc[:,0]-df.iloc[:,0].iloc[0]).dt.total_seconds().to_numpy()
     duration=elapsed[-1];y=pd.to_numeric(df.iloc[:,1],errors="coerce").to_numpy(float)

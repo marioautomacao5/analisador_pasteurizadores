@@ -81,7 +81,7 @@ def value_search(conn, signal, operator, value=None, minimum=None, maximum=None,
         params.append(float(value))
     params.append(int(limit))
     return conn.execute(f"""SELECT sample_timestamp, TRY_CAST({col} AS DOUBLE) AS value
-        FROM process_samples WHERE {' AND '.join(filters)}
+        FROM analytical_samples WHERE {' AND '.join(filters)}
         ORDER BY sample_timestamp LIMIT ?""", params).df()
 
 
@@ -134,7 +134,7 @@ def deviation_summary(df):
             "max_abs_deviation": float(df["deviation"].abs().max())}
 
 
-def persist_cleansed_series(conn, name, signal, method, window, df):
+def persist_cleansed_series(conn, name, signal, method, window, df, parameters=None):
     """Persiste uma série tratada em camada UI isolada; nunca atualiza process_samples."""
     conn.execute("""CREATE TABLE IF NOT EXISTS ui_cleansing_runs(
         run_id VARCHAR PRIMARY KEY, name VARCHAR, signal_name VARCHAR, method VARCHAR,
@@ -146,6 +146,8 @@ def persist_cleansed_series(conn, name, signal, method, window, df):
     conn.execute("BEGIN")
     try:
         conn.execute("INSERT INTO ui_cleansing_runs VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)", [rid,name,signal,method,int(window),len(rows)])
+        from services.lineage import record
+        record(conn,rid,"cleansing",[signal],{"method":method,"window":window,"parameters":parameters})
         if rows: conn.executemany("INSERT INTO ui_cleansed_samples VALUES (?, ?, ?, ?)", rows)
         conn.execute("COMMIT")
     except Exception:
@@ -161,7 +163,7 @@ def materialize_formula(conn, formula_id, start=None, end=None):
     params=list(formula["params"])
     if start is not None: filters.append("ps.sample_timestamp>=?"); params.append(start)
     if end is not None: filters.append("ps.sample_timestamp<=?"); params.append(end)
-    rows=conn.execute(f"SELECT ps.event_key, ps.sample_timestamp, {formula['sql_expression']} AS value FROM process_samples ps WHERE {' AND '.join(filters)} ORDER BY ps.sample_timestamp", params).fetchall()
+    rows=conn.execute(f"SELECT ps.event_key, ps.sample_timestamp, {formula['sql_expression']} AS value FROM analytical_samples ps WHERE {' AND '.join(filters)} ORDER BY ps.sample_timestamp", params).fetchall()
     conn.execute("""CREATE TABLE IF NOT EXISTS ui_derived_signal_runs(
         run_id VARCHAR PRIMARY KEY, formula_id VARCHAR, formula_name VARCHAR, unit VARCHAR,
         row_count BIGINT, start_timestamp TIMESTAMP, end_timestamp TIMESTAMP,
@@ -172,6 +174,8 @@ def materialize_formula(conn, formula_id, start=None, end=None):
     conn.execute("BEGIN")
     try:
         conn.execute("INSERT INTO ui_derived_signal_runs VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)", [rid,formula_id,formula["formula_name"],formula.get("unit"),len(rows),rows[0][1] if rows else None,rows[-1][1] if rows else None])
+        from services.lineage import record, references
+        record(conn,rid,"formula",references(formula["expression"]),{"formula_id":formula_id,"expression":formula["expression"],"unit":formula.get("unit")})
         if rows: conn.executemany("INSERT INTO ui_derived_signal_values VALUES (?, ?, ?, ?)", [(rid,r[0],r[1],None if r[2] is None else float(r[2])) for r in rows])
         conn.execute("COMMIT")
     except Exception:

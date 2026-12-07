@@ -9,6 +9,8 @@ def database(read_only=False):
         raise FileNotFoundError(f"DuckDB não encontrado: {path}")
     conn = duckdb.connect(str(path), read_only=read_only)
     try:
+        from services.derived_catalog import prepare
+        prepare(conn)
         yield conn
     finally:
         conn.close()

@@ -215,7 +215,7 @@ def _calculate_capsule_indicator(
                 ps.sample_timestamp,
                 {sql_expression} AS calculated_value
 
-            FROM process_samples ps
+            FROM analytical_samples ps
 
             WHERE {where_clause}
         ) samples

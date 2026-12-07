@@ -51,7 +51,7 @@ def render():
             params = {'rules': rules} if method == METHOD else {'interpolation_limit': int(limit)}
             df = replace_values(df, rules) if method == METHOD else cleanse(df, method, window, None if limit == 0 else int(limit))
             st.session_state['cleansing_preview'] = dict(source=source, signal=signal, method=method, window=window, df=df, parameters=params)
-            st.session_state['clean_recipe_name'] = f'{signal}_CLEAN'
+            st.session_state['clean_recipe_name'] = f'{signal.split("_", 2)[-1].rsplit("_", 1)[0] if signal.startswith("DER_") else signal}_CLEAN'
         p = st.session_state.get('cleansing_preview')
         if p and p['source'] == source:
             df = p['df']
@@ -76,8 +76,9 @@ def render():
                     rid = save_cleansing_recipe(source,name,p['signal'],p['method'],p['window'],parameters=p['parameters'])
                     st.success(f'Receita salva: {rid}')
                 if persist:
-                    run = persist_cleansed_series(source,name,p['signal'],p['method'],p['window'],df)
-                    st.success(f'Série persistida: {run}')
+                    run = persist_cleansed_series(source,name,p['signal'],p['method'],p['window'],df,parameters=p['parameters'])
+                    st.session_state.pop('_ui_catalog_cache', None)
+                    st.success(f'Série persistida: {run}. Disponível no catálogo na próxima interação.')
         with st.expander('Receitas e séries salvas'):
             if st.button('Atualizar lista',key='clean_refresh'):
                 st.session_state['clean_saved'] = (source,list_cleansing_recipes(source),list_cleansed_runs(source))

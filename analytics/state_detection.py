@@ -184,7 +184,7 @@ def detect_state_intervals(
             sample_timestamp,
             COALESCE(({sql_expression}), FALSE) AS condition_result
 
-        FROM process_samples
+        FROM analytical_samples
 
         WHERE {where_clause}
 

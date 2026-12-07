@@ -111,7 +111,7 @@ def load_signal_series(conn, signal: str, start=None, end=None, limit=250000) ->
     params.append(int(limit))
     return conn.execute(f"""SELECT event_key, sample_timestamp,
         TRY_CAST({_quote(signal)} AS DOUBLE) AS value
-        FROM process_samples WHERE {' AND '.join(filters)}
+        FROM analytical_samples WHERE {' AND '.join(filters)}
         ORDER BY sample_timestamp, event_key LIMIT ?""", params).df()
 
 
@@ -127,7 +127,7 @@ def _condition_mask(conn, condition_id, df):
     # Consulta em lote e usa event_key para preservar correspondência exata
     # mesmo quando há timestamps repetidos. Evita uma consulta por amostra.
     matched = conn.execute(
-        f"SELECT event_key FROM process_samples WHERE quality_status='VALID' "
+        f"SELECT event_key FROM analytical_samples WHERE quality_status='VALID' "
         f"AND sample_timestamp>=? AND sample_timestamp<=? AND COALESCE(({sql}), FALSE)",
         [df.sample_timestamp.iloc[0], df.sample_timestamp.iloc[-1]] + params,
     ).fetchall()
@@ -172,6 +172,15 @@ def persist_calculus_run(conn, *, name, signal, operation, result, unit=None,
             [rid,name,signal,operation,int(order),
              time_unit,float(max_gap_seconds),condition_id,float(initial_value),unit,len(rows),
              int(result.value.notna().sum()),result.sample_timestamp.iloc[0],result.sample_timestamp.iloc[-1]])
+        from services.lineage import record, references
+        parents=[signal]
+        expression=None
+        if condition_id:
+            row=conn.execute("SELECT expression FROM condition_definitions WHERE condition_id=?",[condition_id]).fetchone()
+            if row is None: raise ValueError("Condição de origem inexistente")
+            expression=row[0]
+            parents.extend(references(expression))
+        record(conn,rid,"calculus",parents,{"operation":operation,"order":order,"time_unit":time_unit,"max_gap_seconds":max_gap_seconds,"condition_id":condition_id,"condition_expression":expression,"initial_value":initial_value,"unit":unit})
         if rows: conn.executemany("INSERT INTO ui_calculus_values VALUES (?,?,?,?,?,?)",rows)
         conn.execute("COMMIT")
     except Exception:

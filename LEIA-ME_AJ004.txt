@@ -1,0 +1,12 @@
+INDUSTRIAL_ANALYTICS — atualização incremental AJ-001/003/004/007
+Arquivo substituído: ui/pages/signals.py
+Antes de extrair, faça backup do arquivo atual ou commit no Git.
+Extraia na raiz do projeto, mantendo a estrutura de pastas.
+Valide: python -m py_compile .\ui\pages\signals.py
+Recarregue a interface Streamlit. Não é necessário reiniciar CDC ou serviço central.
+Teste datas, horários, sinal e limite sem recarga; clique Consultar tendência.
+Teste escala manual, limites inválidos, nova consulta, estatísticas, CSV e troca de equipamento.
+Filtro do catálogo permanece reativo; pesquisa agora literal (sem regex).
+Download configurado para não reexecutar a página.
+Cache e fragmentos não incluídos. Consultas ao catálogo e lista de equipamentos ainda podem ocorrer em reexecuções confirmadas.
+Validação realizada: sintaxe Python. Teste integrado no ambiente industrial pendente.
