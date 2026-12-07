@@ -25,3 +25,6 @@ def _operation(name):
 
 for _name in 'catalog values period definitions put_condition put_formula put_indicator put_study eval_condition eval_formula run calculate_from_database persist_calculus_run list_calculus_runs capsules build list_profiles load compare save_cleansing_recipe list_cleansing_recipes persist_cleansed_series list_cleansed_runs value_search list_runs intervals_for_run capsules_for_run aligned_capsule_curves materialize_formula list_derived_runs count_capsules derived_values raw_values update_metadata'.split():
     globals()[_name]=_operation(_name)
+
+deletion_status = _operation("deletion_status")
+delete_derived = _operation("delete_derived")

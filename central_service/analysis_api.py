@@ -28,6 +28,9 @@ def update_metadata(c,tag,description,unit,area,function):
     if tag.startswith('DER_'): raise ValueError('Metadados de execução derivada são imutáveis.')
     c.execute('UPDATE signal_mapping SET description=?,unit=?,process_area=?,signal_function=?,updated_at=now() WHERE tag_name=?',[description,unit,area,function,tag])
 
+from services.derived_delete import deletion_status, delete_derived
+OPERATIONS.update(deletion_status=deletion_status,delete_derived=delete_derived)
+
 OPERATIONS.update(count_capsules=count_capsules,derived_values=derived_values,raw_values=raw_values,update_metadata=update_metadata)
 
 @router.post('/api/v3/{source}/{operation}')

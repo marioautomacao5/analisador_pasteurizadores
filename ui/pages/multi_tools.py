@@ -8,6 +8,7 @@ from ui.chart_controls import interactive_chart
 def render():
     st.title('Sinais derivados, catálogo e comparação')
     source=r.SOURCE.get()
+    if 'delete_success' in st.session_state: st.success(st.session_state.pop('delete_success'))
     try:
         a,b,c=st.tabs(['Séries persistidas','Catálogo e valores brutos','Comparação entre equipamentos'])
         with a:
@@ -22,6 +23,27 @@ def render():
                     col={'formula':'value','calculus':'derived_value','cleansing':'processed_value'}[kind]
                     interactive_chart(px.line(df,x='sample_timestamp',y=col))
                     st.download_button('Exportar série',df.to_csv(index=False),'derivado.csv')
+                with st.expander('Excluir série derivada'):
+                    if st.button('Verificar dependências', key='delete_check'):
+                        st.session_state['delete_check_result']=(source,kind,rid,r.deletion_status(source,kind,rid))
+                    check=st.session_state.get('delete_check_result')
+                    if check and check[:3]==(source,kind,rid):
+                        status=check[3]
+                        if status['blockers']:
+                            st.warning('Exclusão bloqueada por dependências ou origem incerta.')
+                            st.write(status['blockers'])
+                        else:
+                            st.warning('Exclusão definitiva da execução selecionada e seus valores.')
+                            with st.form('delete_'+str(rid)):
+                                confirm=st.checkbox('Confirmo a exclusão definitiva')
+                                if st.form_submit_button('Excluir série'):
+                                    if not confirm: st.warning('Confirme a exclusão.')
+                                    else:
+                                        r.delete_derived(source,kind,rid,status['tag_name'])
+                                        st.session_state.pop('delete_check_result',None)
+                                        st.session_state['delete_success']='Série excluída: '+status['tag_name']
+                                        st.rerun()
+
         with b:
             tags=r.catalog(source)
             if tags:
