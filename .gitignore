@@ -1,42 +1,96 @@
-
 # ==================================================
 # CREDENCIAIS E CONFIGURAÇÕES SENSÍVEIS
 # ==================================================
 .env
 .env.*
+
+# Templates de configuração permitidos
 !.env.example
+!.env.central.example
+!storage.env.example
 
 # ==================================================
-# AMBIENTE PYTHON
+# AMBIENTES VIRTUAIS PYTHON
 # ==================================================
-*.venv/
 .venv/
+.venv-*/
+*.venv/
 venv/
+venv-*/
 env/
+ENV/
+.python-version
+
+# ==================================================
+# CACHE E ARQUIVOS COMPILADOS PYTHON
+# ==================================================
 __pycache__/
 *.py[cod]
 *$py.class
 
 # ==================================================
-# BANCO ANALÍTICO DUCKDB
+# BANCOS DE DADOS E ARMAZENAMENTO INDUSTRIAL
 # ==================================================
-data/*.duckdb
-data/*.duckdb.wal
-data/*.wal
+/data/
+*.duckdb
+*.duckdb.wal
+*.duckdb.tmp/
+*.wal
+*.db
+*.sqlite
+*.sqlite3
+
+# ==================================================
+# STORAGE MANAGEMENT E HISTÓRICO
+# ==================================================
+/archive/
+/archives/
+/storage_data/
+/storage_metrics/
+
+*.parquet
+*.parquet.tmp
+
+storage_monitor*.csv
+resource_monitor*.csv
+
+# ==================================================
+# BACKUPS E RECUPERAÇÃO
+# ==================================================
+/backup/
+/backups/
+/recovery/
+
+*.backup
+*.bak
+*.old
 
 # ==================================================
 # LOGS
 # ==================================================
-logs/*.log
-logs/*.log.*
+/logs/
 *.log
+*.log.*
+
+# ==================================================
+# RELATÓRIOS E EXPORTAÇÕES GERADAS
+# ==================================================
+/reports/generated/
+/exports/
+/output/
 
 # ==================================================
 # TESTES E COBERTURA
 # ==================================================
 .pytest_cache/
 .coverage
+.coverage.*
 htmlcov/
+.tox/
+.nox/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
 
 # ==================================================
 # FERRAMENTAS E EDITORES
@@ -44,6 +98,7 @@ htmlcov/
 .vscode/
 .idea/
 .spyproject/
+*.code-workspace
 
 # ==================================================
 # SISTEMA OPERACIONAL
@@ -51,16 +106,20 @@ htmlcov/
 .DS_Store
 Thumbs.db
 desktop.ini
+$RECYCLE.BIN/
 
 # ==================================================
 # ARQUIVOS TEMPORÁRIOS
 # ==================================================
+/tmp/
+/temp/
+
 *.tmp
 *.temp
-*.bak
-*.old
 *.swp
 *.swo
+*.pid
+*.lock.tmp
 
 # ==================================================
 # DISTRIBUIÇÃO PYTHON
@@ -72,7 +131,9 @@ dist/
 wheels/
 pip-wheel-metadata/
 
-
-*.code-workspace
-.env.central
-/data/equipment_analytics/
+# ==================================================
+# PACOTES DE INSTALAÇÃO GERADOS LOCALMENTE
+# ==================================================
+*.zip
+*.7z
+*.tar.gz
