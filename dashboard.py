@@ -1,6 +1,6 @@
 from ui.layout import setup, navigation
 from ui.pages import home, signals, cleansing, conditions, formulas, cycles, golden_batch, operations, organizer
-from ui.pages import value_search, batch_detection, alignment, calculus, multi_tools
+from ui.pages import value_search, batch_detection, alignment, calculus, multi_tools, storage_management
 
 setup()
 import streamlit as st
@@ -32,6 +32,7 @@ routes = {
     "Golden Batch": golden_batch.render,
     "Deviation Search": operations.render,
     "Organizer": organizer.render,
+    "Armazenamento": storage_management.render,
     "Séries derivadas e comparação": multi_tools.render,
 }
 routes[page]()

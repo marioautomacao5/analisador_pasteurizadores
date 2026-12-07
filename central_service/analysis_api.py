@@ -36,7 +36,7 @@ def invoke(source:str,operation:str,body:dict,request:Request):
         path=source_path(source)
         args=decode(body['args']); kwargs=decode(body['kwargs'])
         def work(raw):
-            with duckdb.connect(str(path)) as c:
+            with duckdb.connect(str(path),config={'threads':'1','memory_limit':'2GB','preserve_insertion_order':'false'}) as c:
                 initialize(c)
                 return OPERATIONS[operation](c,*args,**kwargs)
         return encode(request.app.state.manager.call(work))
@@ -51,7 +51,7 @@ def processing_status(request:Request):
         for s in config.SOURCES:
             sid=s['source_id']
             eligible,done=raw.execute('''SELECT count(*),count(p.event_key) FROM cdc_events e LEFT JOIN analytics_processed p USING(event_key) WHERE e.source_id=? AND e.operation IN (2,4)''',[sid]).fetchone()
-            with duckdb.connect(str(source_path(sid))) as c:
+            with duckdb.connect(str(source_path(sid)),config={'threads':'1','memory_limit':'2GB'}) as c:
                 initialize(c)
                 total,valid,first,last=c.execute("SELECT count(*),count(*) FILTER(WHERE quality_status='VALID'),min(sample_timestamp),max(sample_timestamp) FROM process_samples").fetchone()
                 tags=c.execute('SELECT count(*) FROM signal_mapping').fetchone()[0]

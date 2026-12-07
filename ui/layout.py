@@ -159,7 +159,7 @@ def navigation():
         ],
         "Operar e organizar": [
             "Deviation Search",
-            "Organizer"
+            "Organizer", "Armazenamento"
         ]
     }
 

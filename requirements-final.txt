@@ -1,3 +1,5 @@
 -r requirements-central.txt
 -r requirements-ui.txt
 requests>=2.32
+
+psutil>=6.1

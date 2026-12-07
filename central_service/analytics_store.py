@@ -9,7 +9,7 @@ from processing.signal_mapping import create_signal_mapping_table
 from processing.process_samples import CONTROL_COLUMNS, quote_identifier as qi, quote_sql_string as qs
 from analytics.schema import create_analytics_schema
 
-ROOT = config.ROOT / 'data' / 'equipment_analytics'
+ROOT = config.ROOT / os.getenv('CENTRAL_ANALYTICS_PATH','data/equipment_analytics')
 BATCH = max(1, int(os.getenv("ANALYTICS_BATCH_SIZE", "500")))
 
 def source_path(source):
