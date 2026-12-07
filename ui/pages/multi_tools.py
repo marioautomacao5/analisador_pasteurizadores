@@ -3,6 +3,7 @@ import pandas as pd
 import plotly.express as px
 from services import remote as r
 from ui.components import period,error
+from ui.chart_controls import interactive_chart
 
 def render():
     st.title('Sinais derivados, catálogo e comparação')
@@ -19,7 +20,7 @@ def render():
                 if st.button('Carregar série'):
                     df=r.derived_values(source,kind,rid)
                     col={'formula':'value','calculus':'derived_value','cleansing':'processed_value'}[kind]
-                    st.plotly_chart(px.line(df,x='sample_timestamp',y=col))
+                    interactive_chart(px.line(df,x='sample_timestamp',y=col))
                     st.download_button('Exportar série',df.to_csv(index=False),'derivado.csv')
         with b:
             tags=r.catalog(source)
@@ -49,6 +50,6 @@ def render():
             if st.button('Comparar tendências') and pairs:
                 frames=[r.values(sid,tag,start,end,50000).assign(equipamento=sid,sinal=tag) for sid,tag in pairs.items()]
                 df=pd.concat(frames,ignore_index=True)
-                st.plotly_chart(px.line(df,x='sample_timestamp',y='value',color='equipamento'))
+                interactive_chart(px.line(df,x='sample_timestamp',y='value',color='equipamento'))
                 st.download_button('Exportar comparação',df.to_csv(index=False),'comparacao.csv')
     except Exception as exc: error(exc)

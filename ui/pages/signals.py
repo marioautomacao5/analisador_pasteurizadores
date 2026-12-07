@@ -5,6 +5,7 @@ import pandas as pd
 from services.remote import database, catalog, values
 from ui.components import period, error
 from ui.interaction import cached_catalog
+from ui.chart_controls import interactive_chart
 
 
 @st.fragment
@@ -83,7 +84,7 @@ def render():
         else:
             fig.update_yaxes(autorange=True)
         fig.update_layout(xaxis_title='Data e hora', yaxis_title='Valor do sinal', hovermode='x unified')
-        st.plotly_chart(fig, use_container_width=True)
+        interactive_chart(fig, use_container_width=True)
         a, b, c, d = st.columns(4)
         a.metric('Amostras', len(df))
         b.metric('Mínimo', f'{df.value.min():.3f}')

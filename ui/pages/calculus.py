@@ -6,6 +6,7 @@ from services.remote import catalog
 from services.remote import definitions
 from services.remote import calculate_from_database, persist_calculus_run, list_calculus_runs
 from ui.components import period, error
+from ui.chart_controls import interactive_chart
 
 
 def _render_calculus(tags, conditions):
@@ -55,7 +56,7 @@ def _render_calculus(tags, conditions):
         metric1.metric("Amostras",f"{len(preview):,}")
         metric2.metric("Valores calculados",f"{preview.value.notna().sum():,}")
         metric3.metric("Segmentos ativos",f"{int((preview.active & ~preview.active.shift(fill_value=False)).sum()):,}")
-        st.plotly_chart(px.line(preview,x="sample_timestamp",y="value",labels={"sample_timestamp":"Tempo","value":meta.get("unit") or "Sinal derivado"},title=f"{meta.get('operation','Cálculo')} — {meta.get('signal','')}"),use_container_width=True)
+        interactive_chart(px.line(preview,x="sample_timestamp",y="value",labels={"sample_timestamp":"Tempo","value":meta.get("unit") or "Sinal derivado"},title=f"{meta.get('operation','Cálculo')} — {meta.get('signal','')}"),use_container_width=True)
         st.dataframe(preview[["sample_timestamp","source_value","value","active"]].head(500),use_container_width=True)
         st.download_button("Baixar prévia CSV",preview.to_csv(index=False).encode("utf-8-sig"),"previa_sinal_derivado.csv","text/csv")
     with st.expander("Histórico de sinais calculados"):

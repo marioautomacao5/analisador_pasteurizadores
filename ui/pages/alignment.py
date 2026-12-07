@@ -4,6 +4,7 @@ from services.remote import database
 from services.remote import catalog
 from services.remote import capsules_for_run, aligned_capsule_curves
 from ui.components import error
+from ui.chart_controls import interactive_chart
 
 def render():
     st.title("Capsules, Capsule Time e alinhamento de ciclos")
@@ -23,7 +24,7 @@ def render():
             fig=go.Figure()
             for col in df.columns:
                 if col!="relative_percent": fig.add_scatter(x=df.relative_percent,y=df[col],mode="lines",name=col[:8])
-            st.plotly_chart(fig,use_container_width=True)
+            interactive_chart(fig,use_container_width=True)
             st.dataframe(df.describe().T,use_container_width=True)
             st.download_button("Exportar curvas alinhadas",df.to_csv(index=False).encode("utf-8-sig"),f"aligned_{signal}.csv","text/csv")
         st.subheader("Filtro temporal de Capsules")

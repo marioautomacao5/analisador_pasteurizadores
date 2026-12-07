@@ -4,6 +4,7 @@ from services.remote import database
 from services.remote import capsules, list_profiles, compare
 from services.workbench import deviation_summary
 from ui.components import error
+from ui.chart_controls import interactive_chart
 
 def render():
     st.title("Deviation Search — desvios e operação")
@@ -24,5 +25,5 @@ def render():
                 with st.expander(f"{summary['status']} — {summary['capsule_id'][:12]} — {summary['percentage']}% fora da banda"):
                     fig=go.Figure()
                     for col,label in [("actual","Ciclo"),("reference","Referência"),("lower","Limite inferior"),("upper","Limite superior")]: fig.add_scatter(x=df.relative_percent,y=df[col],name=label)
-                    st.plotly_chart(fig,use_container_width=True); st.dataframe(df[df.outside_band],use_container_width=True)
+                    interactive_chart(fig,use_container_width=True); st.dataframe(df[df.outside_band],use_container_width=True)
     except Exception as exc: error(exc)

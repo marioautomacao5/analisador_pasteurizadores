@@ -4,6 +4,7 @@ from services.remote import database
 from services.remote import catalog
 from services.remote import value_search
 from ui.components import period, error
+from ui.chart_controls import interactive_chart
 
 OPS = ["Maior que", "Maior ou igual", "Menor que", "Menor ou igual", "Igual", "Diferente", "Entre", "Nulo", "Não nulo"]
 
@@ -25,7 +26,7 @@ def render():
             with database(True) as c: df = value_search(c, signal, op, value, minimum, maximum, start, end, int(limit))
             st.metric("Ocorrências encontradas", len(df))
             if not df.empty:
-                st.plotly_chart(px.scatter(df, x="sample_timestamp", y="value", title=f"Value Search — {signal}"), use_container_width=True)
+                interactive_chart(px.scatter(df, x="sample_timestamp", y="value", title=f"Value Search — {signal}"), use_container_width=True)
                 st.dataframe(df, use_container_width=True)
                 st.download_button("Exportar CSV", df.to_csv(index=False).encode("utf-8-sig"), f"value_search_{signal}.csv", "text/csv")
             else: st.info("Nenhuma ocorrência para os critérios informados.")

@@ -3,6 +3,7 @@ import plotly.express as px
 from services.remote import database
 from services.remote import list_runs, intervals_for_run
 from ui.components import error
+from ui.chart_controls import interactive_chart
 
 def render():
     st.title("Batch Detection — segmentação e rastreabilidade")
@@ -19,6 +20,6 @@ def render():
         chart=df.copy(); chart["state"]=chart.condition_name.fillna(chart.condition_id)
         chart["start_num"]=chart.start_timestamp
         chart["duration_min"]=(chart.end_timestamp-chart.start_timestamp).dt.total_seconds()/60
-        st.plotly_chart(px.timeline(chart,x_start="start_timestamp",x_end="end_timestamp",y="state",color="state",title="Linha do tempo dos estados / Conditions"),use_container_width=True)
+        interactive_chart(px.timeline(chart,x_start="start_timestamp",x_end="end_timestamp",y="state",color="state",title="Linha do tempo dos estados / Conditions"),use_container_width=True)
         st.download_button("Exportar intervalos CSV",df.to_csv(index=False).encode("utf-8-sig"),"condition_intervals.csv","text/csv")
     except Exception as exc: error(exc)

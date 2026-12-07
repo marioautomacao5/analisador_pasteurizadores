@@ -6,6 +6,7 @@ from services.workbench import cleanse
 from ui.components import period, error
 from ui.interaction import cached_catalog
 from ui.replace_values import replace_values
+from ui.chart_controls import interactive_chart
 
 METHOD = 'Replace Values'
 OPS = {'Menor que': 'lt', 'Menor ou igual': 'le', 'Maior que': 'gt', 'Maior ou igual': 'ge', 'Igual': 'eq', 'Diferente': 'ne'}
@@ -58,7 +59,7 @@ def render():
             fig = go.Figure()
             fig.add_scatter(x=df.sample_timestamp,y=df.value,name='Original',opacity=.45)
             fig.add_scatter(x=df.sample_timestamp,y=df.processed,name='Tratado')
-            st.plotly_chart(fig,use_container_width=True)
+            interactive_chart(fig,use_container_width=True)
             changed = ~(df.value.eq(df.processed) | (df.value.isna() & df.processed.isna()))
             a,b,c = st.columns(3)
             a.metric('Amostras',len(df)); b.metric('Valores ausentes',int(df.value.isna().sum())); c.metric('Alterações',int(changed.sum()))
