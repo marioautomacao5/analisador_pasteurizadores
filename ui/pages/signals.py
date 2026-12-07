@@ -184,11 +184,77 @@ def render():
         c.metric("Média", f"{df.value.mean():.3f}")
         d.metric("Máximo", f"{df.value.max():.3f}")
 
-        # Estatísticas
+        # Estatísticas descritivas
         st.subheader("Estatísticas descritivas")
+
+        timestamps = pd.to_datetime(
+            df["sample_timestamp"],
+            errors="coerce"
+        )
+
+        # Informações temporais
+        col1, col2, col3 = st.columns(3)
+
+        inicio = timestamps.min()
+        fim = timestamps.max()
+
+        col1.metric(
+            "Primeira amostra",
+            inicio.strftime("%d/%m/%Y %H:%M:%S")
+            if pd.notna(inicio) else "N/D"
+        )
+
+        col2.metric(
+            "Última amostra",
+            fim.strftime("%d/%m/%Y %H:%M:%S")
+            if pd.notna(fim) else "N/D"
+        )
+
+        col3.metric(
+            "Duração do período",
+            str(fim - inicio).split(".")[0]
+            if pd.notna(inicio) and pd.notna(fim)
+            else "N/D"
+        )
+
+        # Estatísticas exclusivamente numéricas
+        numeric_values = pd.to_numeric(
+            df["value"],
+            errors="coerce"
+        ).dropna()
+
+        stats = pd.DataFrame([{
+            "Amostras": len(numeric_values),
+            "Média": numeric_values.mean(),
+            "Desvio padrão": numeric_values.std(),
+            "Mínimo": numeric_values.min(),
+            "P25": numeric_values.quantile(0.25),
+            "Mediana": numeric_values.median(),
+            "P75": numeric_values.quantile(0.75),
+            "Máximo": numeric_values.max(),
+            "Amplitude": (
+                numeric_values.max()
+                - numeric_values.min()
+            )
+        }])
+
         st.dataframe(
-            df.describe().T,
-            use_container_width=True
+            stats,
+            hide_index=True,
+            use_container_width=True,
+            column_config={
+                col: st.column_config.NumberColumn(
+                    col,
+                    format="%d" if col == "Amostras"
+                    else "%.4f"
+                )
+                for col in stats.columns
+            }
+        )
+
+        st.caption(
+            "Estatísticas calculadas sobre as amostras "
+            "numéricas válidas retornadas pela consulta."
         )
 
         # Exportação
