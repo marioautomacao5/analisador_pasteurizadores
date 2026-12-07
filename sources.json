@@ -8,19 +8,19 @@
   {
     "source_id": "SIG01",
     "database": "BD_Instrumentos_PZ_SIG_01",
-    "capture_instance": "dbo_PZ_SIG_01",
+    "capture_instance": "dbo_PZ_SIG_01_v2",
     "enabled": true
   },
   {
     "source_id": "SIG02",
     "database": "BD_Instrumentos_PZ_SIG_02",
-    "capture_instance": "dbo_PZ_SIG_02",
+    "capture_instance": "dbo_PZ_SIG_02_v2",
     "enabled": true
   },
   {
     "source_id": "SIG03",
     "database": "BD_Instrumentos_PZ_SIG_03",
-    "capture_instance": "dbo_PZ_SIG_03",
+    "capture_instance": "dbo_PZ_SIG_03_v2",
     "enabled": true
   }
 ]
