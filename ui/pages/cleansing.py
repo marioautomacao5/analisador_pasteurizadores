@@ -1,44 +1,88 @@
 import streamlit as st
+import pandas as pd
 import plotly.graph_objects as go
-from services.remote import database
-from services.remote import catalog, values
+from services.remote import values, save_cleansing_recipe, list_cleansing_recipes, persist_cleansed_series, list_cleansed_runs
 from services.workbench import cleanse
-from services.remote import save_cleansing_recipe, list_cleansing_recipes, persist_cleansed_series, list_cleansed_runs
 from ui.components import period, error
+from ui.interaction import cached_catalog
+from ui.replace_values import replace_values
 
+METHOD = 'Replace Values'
+OPS = {'Menor que': 'lt', 'Menor ou igual': 'le', 'Maior que': 'gt', 'Maior ou igual': 'ge', 'Igual': 'eq', 'Diferente': 'ne'}
+
+@st.fragment
 def render():
-    st.title("Signal Cleansing — preparação de sinais")
-    st.caption("Transformações exploratórias e receitas versionáveis. Os dados brutos de process_samples nunca são sobrescritos.")
+    st.title('Signal Cleansing — preparação de sinais')
+    st.caption('Dados brutos preservados. A prévia e a persistência abrangem apenas as amostras consultadas.')
     try:
-        with database(True) as c: tags=[x["tag_name"] for x in catalog(c)]
-        if not tags: st.info("Catálogo vazio."); return
-        signal=st.selectbox("Sinal",tags); start,end=period("cleansing")
-        method=st.selectbox("Tratamento",["Mediana móvel","Média móvel","Interpolação linear","Hampel (remoção de outliers)"])
-        window=st.slider("Janela (amostras)",3,101,9,step=2)
-        limit=st.number_input("Limite de lacunas para interpolação (amostras; 0 = sem limite)",0,1000,0)
-        if st.button("Gerar prévia",type="primary"):
-            with database(True) as c: df=values(c,signal,start,end,50000)
-            if df.empty: st.warning("Sem amostras no período."); return
-            df=cleanse(df,method,window,None if limit==0 else int(limit))
-            fig=go.Figure(); fig.add_scatter(x=df.sample_timestamp,y=df.value,name="Original",opacity=.45); fig.add_scatter(x=df.sample_timestamp,y=df.processed,name="Tratado")
+        source = st.session_state['equipment_selector']
+        tags = [x['tag_name'] for x in cached_catalog(source)]
+        if not tags:
+            st.info('Catálogo vazio.'); return
+        with st.form('cleansing_query', enter_to_submit=False):
+            signal = st.selectbox('Sinal', tags)
+            start, end = period('cleansing')
+            method = st.selectbox('Tratamento', [METHOD, 'Mediana móvel', 'Média móvel', 'Interpolação linear', 'Hampel (remoção de outliers)'])
+            cap = st.number_input('Limite de amostras', 1000, 100000, 50000, step=1000)
+            st.caption('Parâmetros de Replace Values (ignorados nos outros métodos). Regras avaliam o original; a última regra coincidente prevalece.')
+            rules = []
+            for i, defaults in enumerate([('Menor que', 0.0), ('Maior que', 30000.0), ('Igual', 0.0)]):
+                a,b,c,d = st.columns(4)
+                enabled = a.checkbox(f'Regra {i+1}', value=i<2, key=f'clean_enable_{i}')
+                op = b.selectbox('Operador', list(OPS), index=list(OPS).index(defaults[0]), key=f'clean_op_{i}')
+                threshold = c.number_input('Limite', value=defaults[1], key=f'clean_threshold_{i}')
+                replacement = d.number_input('Substituir por', value=0.0, key=f'clean_replace_{i}')
+                if enabled: rules.append(dict(operator=OPS[op], threshold=threshold, replacement=replacement))
+            st.caption('30.000 é ilustrativo: valide a faixa física e se vazões negativas são realmente inválidas.')
+            window = st.slider('Janela (outros métodos)', 3, 101, 9, step=2)
+            limit = st.number_input('Limite de lacunas (0 = sem limite)', 0, 1000, 0)
+            submit = st.form_submit_button('Gerar prévia', type='primary')
+        if submit:
+            st.session_state.pop('cleansing_preview', None)
+            if start >= end:
+                st.warning('Intervalo inválido.'); return
+            if method == METHOD and not rules:
+                st.warning('Ative pelo menos uma regra.'); return
+            df = values(source, signal, start, end, int(cap))
+            if df.empty:
+                st.warning('Sem amostras no período.'); return
+            df = df.sort_values('sample_timestamp').copy()
+            params = {'rules': rules} if method == METHOD else {'interpolation_limit': int(limit)}
+            df = replace_values(df, rules) if method == METHOD else cleanse(df, method, window, None if limit == 0 else int(limit))
+            st.session_state['cleansing_preview'] = dict(source=source, signal=signal, method=method, window=window, df=df, parameters=params)
+            st.session_state['clean_recipe_name'] = f'{signal}_CLEAN'
+        p = st.session_state.get('cleansing_preview')
+        if p and p['source'] == source:
+            df = p['df']
+            st.subheader(f"Prévia: {p['signal']} — {p['method']}")
+            fig = go.Figure()
+            fig.add_scatter(x=df.sample_timestamp,y=df.value,name='Original',opacity=.45)
+            fig.add_scatter(x=df.sample_timestamp,y=df.processed,name='Tratado')
             st.plotly_chart(fig,use_container_width=True)
-            a,b,d=st.columns(3); a.metric("Amostras",len(df)); b.metric("Valores ausentes",int(df.value.isna().sum())); d.metric("Alterações",int((df.delta.abs()>1e-12).sum()))
+            changed = ~(df.value.eq(df.processed) | (df.value.isna() & df.processed.isna()))
+            a,b,c = st.columns(3)
+            a.metric('Amostras',len(df)); b.metric('Valores ausentes',int(df.value.isna().sum())); c.metric('Alterações',int(changed.sum()))
             st.dataframe(df,use_container_width=True)
-            st.session_state["cleansing_preview"]={"signal":signal,"method":method,"window":window,"df":df}
-        if "cleansing_preview" in st.session_state:
-            p=st.session_state["cleansing_preview"]
-            recipe_name=st.text_input("Nome da receita de limpeza",f"{st.session_state['cleansing_preview']['signal']} — {st.session_state['cleansing_preview']['method']}")
-            if st.button("Salvar receita de limpeza"):
-                with database(False) as c: rid=save_cleansing_recipe(c,recipe_name,p["signal"],p["method"],p["window"])
-                st.success(f"Receita salva: {rid}")
-            if st.button("Persistir série tratada na camada derivada"):
-                with database(False) as c: run_id=persist_cleansed_series(c,recipe_name,p["signal"],p["method"],p["window"],p["df"])
-                st.success(f"Série tratada persistida sem alterar process_samples. Execução: {run_id}")
-        with st.expander("Receitas salvas"):
-            with database(True) as c: recipes=list_cleansing_recipes(c); saved=list_cleansed_runs(c)
-            if recipes.empty: st.info("Nenhuma receita salva.")
-            else: st.dataframe(recipes,use_container_width=True)
-            st.markdown("**Séries tratadas materializadas**")
-            if saved.empty: st.info("Nenhuma série tratada persistida.")
-            else: st.dataframe(saved,use_container_width=True)
-    except Exception as exc: error(exc)
+            st.download_button('Exportar prévia CSV',df.to_csv(index=False).encode('utf-8-sig'),f"{p['signal']}_CLEAN.csv",'text/csv',on_click='ignore')
+            with st.form('cleansing_save', enter_to_submit=False):
+                name = st.text_input('Nome da receita / série',key='clean_recipe_name')
+                save = st.form_submit_button('Salvar receita de limpeza')
+                persist = st.form_submit_button('Persistir série tratada na camada derivada')
+            if save or persist:
+                if not name.strip():
+                    st.warning('Informe um nome.'); return
+                if save:
+                    rid = save_cleansing_recipe(source,name,p['signal'],p['method'],p['window'],parameters=p['parameters'])
+                    st.success(f'Receita salva: {rid}')
+                if persist:
+                    run = persist_cleansed_series(source,name,p['signal'],p['method'],p['window'],df)
+                    st.success(f'Série persistida: {run}')
+        with st.expander('Receitas e séries salvas'):
+            if st.button('Atualizar lista',key='clean_refresh'):
+                st.session_state['clean_saved'] = (source,list_cleansing_recipes(source),list_cleansed_runs(source))
+            saved = st.session_state.get('clean_saved')
+            if saved and saved[0] == source:
+                st.dataframe(saved[1],use_container_width=True)
+                st.dataframe(saved[2],use_container_width=True)
+    except Exception as exc:
+        error(exc)
