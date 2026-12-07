@@ -3,6 +3,7 @@ from pathlib import Path
 from datetime import datetime,timedelta
 import duckdb, psutil
 from central_service import config
+from storage import backup
 from central_service.analytics_store import source_path
 
 def env(k,d): return os.getenv('CENTRAL_'+k,str(d))
@@ -62,7 +63,9 @@ def archive(c,kind,source,benchmark=False):
         for codec in (['uncompressed','snappy','zstd'] if benchmark else ['zstd']):
             key=uuid.uuid4().hex; p=folder/(key+'.parquet'); tmp=folder/(key+'.partial')
             try:
-                db.execute(f'COPY storage_batch TO {lit(tmp)} (FORMAT PARQUET, COMPRESSION {codec})'); n=verify(db,tmp,'storage_batch'); digest=sha(tmp); tmp.replace(p)
+                db.execute(f'COPY storage_batch TO {lit(tmp)} (FORMAT PARQUET, COMPRESSION {codec})'); n=verify(db,tmp,'storage_batch'); digest=sha(tmp); 
+                with tmp.open('rb+') as f: os.fsync(f.fileno())
+                tmp.replace(p)
                 if not benchmark:
                     keys=db.execute('SELECT event_key FROM storage_batch').fetchdf(); c.register('new_storage_keys',keys)
                     c.execute('BEGIN')
@@ -78,13 +81,18 @@ def archive(c,kind,source,benchmark=False):
         if db is not c: db.close()
 def purge(c,key):
     guard(); init(c)
-    if not PURGE or not BACKUP: raise RuntimeError('Exclusão bloqueada: configuração/backup')
+    if not PURGE: raise RuntimeError('Exclusão bloqueada: configuração/backup')
     row=c.execute("SELECT source_id,path,sha256,rows,purged FROM storage_manifest WHERE id=? AND kind='raw'",[key]).fetchone()
     if not row: raise ValueError('Lote RAW desconhecido')
     source,path,digest,n,done=row
     if done: return {'deleted':0}
-    p=ROOT/path; b=Path(BACKUP).resolve()/path
-    if b.resolve()==p.resolve() or sha(b)!=digest or sha(p)!=digest: raise RuntimeError('Backup inválido')
+    p=backup.safe(ROOT,path)
+    if sha(p)!=digest: raise RuntimeError('Arquivo local inválido')
+    if env('ALLOW_PURGE_BEFORE_BACKUP','false').lower()!='true':
+        dest=backup.destination()
+        if dest is None: raise RuntimeError('Backup indisponível')
+        b=backup.safe(dest,path)
+        if b.resolve()==p.resolve() or sha(b)!=digest: raise RuntimeError('Backup inválido')
     c.execute('BEGIN')
     try:
         c.execute('CREATE TEMP TABLE storage_purge AS SELECT q.* FROM ('+eligible()+') q SEMI JOIN read_parquet('+lit(p)+') a USING(event_key)',[source,cutoff('raw')])
@@ -96,6 +104,15 @@ class Scheduler:
     def __init__(self,m): self.m=m; self.stop=threading.Event(); self.thread=threading.Thread(target=self.run,daemon=True)
     def start(self): self.thread.start()
     def close(self): self.stop.set(); self.thread.join()
+    def sync(self,dest):
+        def pending(c):
+            init(c)
+            c.execute('CREATE TABLE IF NOT EXISTS storage_backup_receipts(backup_id VARCHAR,id VARCHAR, PRIMARY KEY(backup_id,id))')
+            return c.execute("SELECT m.id,m.path,m.sha256 FROM storage_manifest m ANTI JOIN (SELECT id FROM storage_backup_receipts WHERE backup_id=?) b USING(id) ORDER BY m.path LIMIT 20",[env('BACKUP_ID','')]).fetchall()
+        for key,path,digest in self.m.call(pending):
+            if self.stop.is_set(): break
+            backup.copy_verified(dest,path,backup.safe(ROOT,path),digest,sha)
+            self.m.call(lambda c:c.execute('INSERT INTO storage_backup_receipts VALUES (?,?) ON CONFLICT DO NOTHING',[env('BACKUP_ID',''),key]))
     def run(self):
         i=0
         while not self.stop.wait(60):
@@ -106,18 +123,39 @@ class Scheduler:
                     if f.tell()==0: w.writeheader()
                     w.writerow(r)
                 if AUTO:
-                    s=config.SOURCES[i%len(config.SOURCES)]['source_id']; i+=1; self.m.call(lambda c:archive(c,'raw',s))
+                    s=config.SOURCES[i%len(config.SOURCES)]['source_id']; i+=1
+                    def maintain(c):
+                        init(c)
+                        if PURGE:
+                            row=c.execute("SELECT id FROM storage_manifest WHERE kind='raw' AND source_id=? AND NOT purged ORDER BY path LIMIT 1",[s]).fetchone()
+                            if row: return purge(c,row[0])
+                        result=archive(c,'raw',s)
+                        if PURGE and result['rows']: purge(c,result['files'][0]['id'])
+                        return result
+                    self.m.call(maintain)
+            except Exception as e: logging.info('Storage: %s',e)
+            try:
+                dest=backup.destination()
+                if dest is not None and env('ENABLE_BACKUP','false').lower()=='true':
+                    self.sync(dest)
             except Exception as e: logging.info('Storage: %s',e)
 
 def restore_raw(c,key):
     guard(); init(c)
     row=c.execute("SELECT path,sha256,rows FROM storage_manifest WHERE id=? AND kind='raw'",[key]).fetchone()
     if not row: raise ValueError('Lote desconhecido')
-    path,digest,n=row; p=ROOT/path
+    path,digest,n=row; p=backup.safe(ROOT,path)
+    if not p.exists():
+        dest=backup.destination()
+        if dest is None: raise RuntimeError('Histórico indisponível')
+        p=backup.safe(dest,path)
     if sha(p)!=digest: raise RuntimeError('Checksum divergente')
     c.execute('BEGIN')
     try:
         c.execute('INSERT INTO cdc_events BY NAME SELECT * FROM read_parquet('+lit(p)+') ON CONFLICT DO NOTHING')
+        c.execute('CREATE TEMP TABLE restored_check AS SELECT e.* FROM cdc_events e SEMI JOIN read_parquet('+lit(p)+') a USING(event_key)')
+        if verify(c,p,'restored_check')!=n: raise RuntimeError('Recuperação divergente')
+        c.execute('DROP TABLE restored_check')
         c.execute('UPDATE storage_manifest SET purged=false WHERE id=?',[key]); c.execute('COMMIT')
     except Exception: c.execute('ROLLBACK'); raise
     return {'archive_rows':n}
