@@ -17,7 +17,29 @@ def render():
             if runs.empty: st.info('Nenhuma série salva deste tipo.')
             else:
                 st.dataframe(runs)
-                rid=st.selectbox('Execução',runs.run_id.tolist())
+                labels = {}
+
+                for _, row in runs.iterrows():
+
+                    run_id = row["run_id"]
+
+                    if kind == "formula":
+                        formula_id = row.get("formula_id")
+
+                        labels[run_id] = (
+                            str(formula_id)
+                            if pd.notna(formula_id)
+                            else str(run_id)
+                        )
+                    else:
+                        labels[run_id] = str(run_id)
+
+                rid = st.selectbox(
+                    "Execução",
+                    runs["run_id"].tolist(),
+                    format_func=lambda x: labels.get(x, str(x)),
+                    key=f"derived_execution_{source}_{kind}"
+                )
                 if st.button('Carregar série'):
                     df=r.derived_values(source,kind,rid)
                     col={'formula':'value','calculus':'derived_value','cleansing':'processed_value'}[kind]
