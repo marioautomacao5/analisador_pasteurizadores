@@ -19,13 +19,12 @@ def render():
             tag_rows=catalog(c,True); tags=[x["tag_name"] for x in tag_rows]; defs=definitions(c)
         if not tags: st.info("Catálogo analítico vazio."); return
         with st.expander("Construtor de fórmula",True):
-            with st.form("formula_builder"):
-                a,b,c=st.columns(3); fid=a.text_input("ID",placeholder="FORM_DELTA_TT07_TT06"); name=b.text_input("Nome",placeholder="Diferença térmica"); unit=c.text_input("Unidade",placeholder="°C")
-                op_label=st.selectbox("Operação",list(OPS))
-                x,y=st.columns(2); left_type=x.selectbox("Operando esquerdo",["Sinal","Constante"]); left_signal=x.selectbox("Sinal esquerdo",tags) if left_type=="Sinal" else None; left_value=x.number_input("Constante esquerda",value=0.0) if left_type=="Constante" else None
-                right_type=y.selectbox("Operando direito",["Sinal","Constante"]); right_signal=y.selectbox("Sinal direito",tags) if right_type=="Sinal" else None; right_value=y.number_input("Constante direita",value=0.0) if right_type=="Constante" else None
-                decimals=st.number_input("Casas decimais (para arredondamento)",0,10,2)
-                submitted=st.form_submit_button("Salvar fórmula",type="primary")
+            a,b,c=st.columns(3); fid=a.text_input("ID",placeholder="FORM_DELTA_TT07_TT06"); name=b.text_input("Nome",placeholder="Diferença térmica"); unit=c.text_input("Unidade",placeholder="°C")
+            op_label=st.selectbox("Operação",list(OPS))
+            x,y=st.columns(2); left_type=x.selectbox("Operando esquerdo",["Sinal","Constante"]); left_signal=x.selectbox("Sinal esquerdo",tags) if left_type=="Sinal" else None; left_value=x.number_input("Constante esquerda",value=0.0) if left_type=="Constante" else None
+            right_type=y.selectbox("Operando direito",["Sinal","Constante"]); right_signal=y.selectbox("Sinal direito",tags) if right_type=="Sinal" else None; right_value=y.number_input("Constante direita",value=0.0) if right_type=="Constante" else None
+            decimals=st.number_input("Casas decimais (para arredondamento)",0,10,2)
+            submitted=st.button("Salvar fórmula",type="primary",key="save_formula_visual")
             if submitted:
                 try:
                     left={"signal":left_signal} if left_type=="Sinal" else {"value":left_value}
@@ -38,6 +37,7 @@ def render():
                     if not fid.strip() or not name.strip(): raise ValueError("Informe ID e nome.")
                     with database(False) as conn: put_formula(conn,fid.strip(),name.strip(),expr,unit=unit or None)
                     st.success("Fórmula salva."); st.json(expr)
+                    with database(True) as conn: defs=definitions(conn)
                 except Exception as exc: error(exc)
         with st.expander("Editor avançado JSON — fórmulas aninhadas"):
             adv_id=st.text_input("ID da fórmula avançada",key="adv_formula_id"); adv_name=st.text_input("Nome da fórmula avançada",key="adv_formula_name"); adv_unit=st.text_input("Unidade",key="adv_formula_unit")
@@ -49,22 +49,23 @@ def render():
                     if not adv_id.strip() or not adv_name.strip(): raise ValueError("Informe ID e nome.")
                     with database(False) as conn: put_formula(conn,adv_id.strip(),adv_name.strip(),expression,unit=adv_unit or None)
                     st.success("Fórmula avançada salva.")
+                    with database(True) as conn: defs=definitions(conn)
                 except Exception as exc: error(exc)
         if defs["formulas"]:
             st.subheader("Fórmulas salvas")
-            st.dataframe([{k:v for k,v in f.items() if k!="expression"} for f in defs["formulas"]],use_container_width=True)
+            st.dataframe([{k:v for k,v in f.items() if k!="expression"} for f in defs["formulas"]],width="stretch")
             selected=st.selectbox("Fórmula para avaliar",[x["formula_id"] for x in defs["formulas"]]); start,end=period("formula_eval")
             x,y=st.columns(2)
             if x.button("Avaliar fórmula"):
                 with database(True) as conn: result=eval_formula(conn,selected,start,end)
-                st.json({k:v for k,v in result.items() if k!="sample_preview"}); st.dataframe(result["sample_preview"],use_container_width=True)
+                st.json({k:v for k,v in result.items() if k!="sample_preview"}); st.dataframe(result["sample_preview"],width="stretch")
             if y.button("Materializar sinal derivado"):
                 try:
                     with database(False) as conn: result=materialize_formula(conn,selected,start,end)
                     st.success(f"Sinal derivado persistido em camada separada: {result}")
                 except Exception as exc: error(exc)
             with database(True) as conn: derived=list_derived_runs(conn)
-            if not derived.empty: st.dataframe(derived,use_container_width=True)
+            if not derived.empty: st.dataframe(derived,width="stretch")
         with st.expander("Cadastrar indicador"):
             if defs["formulas"]:
                 a,b,c=st.columns(3); iid=a.text_input("ID do indicador"); iname=b.text_input("Nome do indicador"); iunit=c.text_input("Unidade do indicador")
@@ -75,5 +76,5 @@ def render():
                         st.success("Indicador salvo.")
                     except Exception as exc: error(exc)
             else: st.info("Cadastre uma fórmula primeiro.")
-        if defs["indicators"]: st.subheader("Indicadores cadastrados"); st.dataframe(defs["indicators"],use_container_width=True)
+        if defs["indicators"]: st.subheader("Indicadores cadastrados"); st.dataframe(defs["indicators"],width="stretch")
     except Exception as exc: error(exc)
