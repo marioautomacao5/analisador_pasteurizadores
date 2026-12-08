@@ -18,34 +18,41 @@ def render():
         if not tags:
             st.warning("Nenhum sinal analítico disponível."); return
         with st.expander("Construtor visual", expanded=True):
-            with st.form("condition_builder"):
-                a,b = st.columns(2)
-                cid = a.text_input("ID da Condition", placeholder="COND_TT07_ESTERILIZACAO")
-                name = b.text_input("Nome", placeholder="Temperatura de esterilização")
-                description = st.text_input("Descrição / finalidade")
-                logic = st.radio("Combinação das regras", ["and", "or"], horizontal=True, format_func=lambda x: "TODAS (AND)" if x == "and" else "QUALQUER (OR)")
-                count = st.number_input("Quantidade de regras", min_value=2, max_value=5, value=2, step=1)
-                clauses = []
-                for i in range(int(count)):
-                    st.markdown(f"**Regra {i+1}**")
-                    x,y,z = st.columns([2,1.5,1.5])
-                    sig = x.selectbox(f"Sinal {i+1}", tags, key=f"cond_sig_{i}")
-                    op = y.selectbox(f"Operador {i+1}", OPS, key=f"cond_op_{i}", format_func=lambda v: LABELS[v])
-                    if op == "between":
-                        lo = z.number_input(f"Mínimo {i+1}", value=0.0, key=f"cond_lo_{i}")
-                        hi = st.number_input(f"Máximo {i+1}", value=100.0, key=f"cond_hi_{i}")
-                        clauses.append({"operator": op, "signal": sig, "minimum": lo, "maximum": hi})
-                    elif op not in ("is_null", "is_not_null"):
-                        val = z.number_input(f"Valor {i+1}", value=0.0, key=f"cond_val_{i}")
-                        clauses.append({"operator": op, "signal": sig, "value": val})
-                    else:
-                        clauses.append({"operator": op, "signal": sig})
-                submitted = st.form_submit_button("Salvar Condition", type="primary")
+            a,b = st.columns(2)
+            cid = a.text_input("ID da Condition", placeholder="COND_TT07_ESTERILIZACAO")
+            name = b.text_input("Nome", placeholder="Temperatura de esterilização")
+            description = st.text_input("Descrição / finalidade")
+            logic = st.radio("Combinação das regras", ["and", "or"], horizontal=True, format_func=lambda x: "TODAS (AND)" if x == "and" else "QUALQUER (OR)")
+            count = st.number_input("Quantidade de regras", min_value=1, max_value=5, value=2, step=1)
+            clauses = []
+            for i in range(int(count)):
+                st.markdown(f"**Regra {i+1}**")
+                x,y,z = st.columns([2,1.5,1.5])
+                sig = x.selectbox(f"Sinal {i+1}", tags, key=f"cond_sig_{i}")
+                op = y.selectbox(f"Operador {i+1}", OPS, key=f"cond_op_{i}", format_func=lambda v: LABELS[v])
+                if op == "between":
+                    lo = z.number_input(f"Mínimo {i+1}", value=0.0, key=f"cond_lo_{i}")
+                    hi = st.number_input(f"Máximo {i+1}", value=100.0, key=f"cond_hi_{i}")
+                    clauses.append({"operator": op, "signal": sig, "minimum": lo, "maximum": hi})
+                elif op not in ("is_null", "is_not_null"):
+                    val = z.number_input(f"Valor {i+1}", value=0.0, key=f"cond_val_{i}")
+                    clauses.append({"operator": op, "signal": sig, "value": val})
+                else:
+                    clauses.append({"operator": op, "signal": sig})
+            submitted = st.button("Salvar Condition", type="primary", key="save_condition_visual")
             if submitted:
                 try:
                     if not cid.strip() or not name.strip(): raise ValueError("Informe ID e nome.")
                     expression = clauses[0] if len(clauses) == 1 else {"operator": logic, "conditions": clauses}
-                    with database(False) as c: put_condition(c, cid.strip(), name.strip(), expression, description)
+                    for clause in clauses:
+                        if clause["operator"] == "between":
+                            if clause["minimum"] > clause["maximum"]:
+                                raise ValueError("O mínimo não pode superar o máximo.")
+                    with st.spinner("Salvando Condition..."):
+                        with database(False) as c:
+                            put_condition(c, cid.strip(), name.strip(), expression, description)
+                    with database(True) as c:
+                        defs = definitions(c)
                     st.success("Condition salva no DuckDB.")
                 except Exception as exc: error(exc)
         with st.expander("Editor avançado JSON — expressões aninhadas"):
@@ -69,12 +76,12 @@ def render():
                 except Exception as exc: error(exc)
         st.subheader("Conditions cadastradas")
         if defs["conditions"]:
-            st.dataframe([{k:v for k,v in row.items() if k != "expression"} for row in defs["conditions"]], use_container_width=True)
+            st.dataframe([{k:v for k,v in row.items() if k != "expression"} for row in defs["conditions"]], width="stretch")
             chosen = st.selectbox("Condition para avaliação", [x["condition_id"] for x in defs["conditions"]])
             start,end = period("condition_eval")
             if st.button("Avaliar Condition", type="primary"):
                 with database(True) as c: result = eval_condition(c, chosen, start, end)
                 a,b,d = st.columns(3); a.metric("Amostras avaliadas", result["total_samples"]); b.metric("Correspondências", result["matching_samples"]); d.metric("Aderência", f"{result['match_percentage']:.2f}%")
-                st.dataframe(result["sample_preview"], use_container_width=True)
+                st.dataframe(result["sample_preview"], width="stretch")
         else: st.info("Cadastre a primeira Condition para habilitar a segmentação.")
     except Exception as exc: error(exc)
