@@ -1,6 +1,8 @@
 import hashlib, json, queue, threading
 from concurrent.futures import Future
 import duckdb
+import logging
+from time import perf_counter
 
 def event_key(source, capture, lsn, seq, op):
     return hashlib.sha256(json.dumps([source,capture,bytes(lsn).hex(),bytes(seq).hex(),int(op)]).encode()).hexdigest()
@@ -29,15 +31,20 @@ class Manager:
             while True:
                 item=self.q.get()
                 if item is None: break
-                fn,f=item
+                fn,f,queued=item
+                started=perf_counter()
                 try: f.set_result(fn(c))
                 except Exception as e: f.set_exception(e)
+                finally:
+                    elapsed=perf_counter()-started
+                    if elapsed>2 or started-queued>1:
+                        logging.warning("RAW queue wait=%.3fs execution=%.3fs",started-queued,elapsed)
         finally: c.close()
     def call(self,fn):
         with self.lock:
             if self.closed: raise RuntimeError("Banco encerrado")
             f=Future()
-            self.q.put((fn,f))
+            self.q.put((fn,f,perf_counter()))
         return f.result()
     def checkpoint(self,s,k):
         row=self.call(lambda c:c.execute("SELECT last_lsn FROM acquisition_checkpoint WHERE source_id=? AND capture_instance=?",[s,k]).fetchone())

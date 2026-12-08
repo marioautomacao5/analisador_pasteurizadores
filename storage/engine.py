@@ -10,7 +10,7 @@ def env(k,d): return os.getenv('CENTRAL_'+k,str(d))
 ROOT=(config.ROOT/env('ARCHIVE_PATH','data/archive')).resolve()
 BATCH=max(1,min(10000,int(env('ARCHIVE_BATCH_SIZE',1000))))
 AUTO=env('ENABLE_ARCHIVING','false').lower()=='true'
-PURGE=env('ENABLE_AUTO_PURGE','false').lower()=='true'
+PURGE=False  # RC1.1: intentionally disabled during homologation
 BACKUP=env('BACKUP_PATH','')
 def lit(x): return "'"+str(x).replace("'","''")+"'"
 def sha(p):
@@ -37,48 +37,69 @@ def verify(c,p,table):
         if c.execute(f'SELECT count(*) FROM (SELECT * FROM {a} EXCEPT ALL SELECT * FROM {b})').fetchone()[0]: raise RuntimeError('Conteúdo divergente')
     return n
 
-def archive(c,kind,source,benchmark=False):
-    guard(); init(c)
-    if kind not in ('raw','analytics') or source not in {s['source_id'] for s in config.SOURCES}: raise ValueError('Seleção inválida')
-    c.execute('CREATE TABLE IF NOT EXISTS analytics_processed(event_key VARCHAR PRIMARY KEY)')
-    db=c if kind=='raw' else duckdb.connect(str(source_path(source)),config={'threads':'1','memory_limit':'2GB'})
-    try:
+# Serialize archive jobs, never hold an equipment lock while calling Manager.
+_archive_lock = threading.Lock()
+
+def archive(manager,kind,source,benchmark=False):
+    from central_service.analytics_store import equipment_connection
+    if kind not in ('raw','analytics') or source not in {s['source_id'] for s in config.SOURCES}:
+        raise ValueError('Seleção inválida')
+    with _archive_lock:
+        guard()
+        import pyarrow  # lossless snapshot transfer
         col='received_at' if kind=='raw' else 'sample_timestamp'
-        if kind=='raw':
-            q='SELECT * FROM cdc_events WHERE source_id=?' if benchmark else eligible(); args=[source] if benchmark else [source,cutoff(kind)]
-            if not benchmark: q='SELECT q.* FROM ('+q+') q ANTI JOIN (SELECT event_key FROM storage_keys WHERE kind=? AND source_id=?) a USING(event_key)'; args += [kind,source]
-        else:
-            q='SELECT * FROM process_samples WHERE sample_timestamp IS NOT NULL'; args=[]
+        def snapshot(c):
+            init(c)
+            c.execute('CREATE TABLE IF NOT EXISTS analytics_processed(event_key VARCHAR PRIMARY KEY)')
+            if kind=='analytics':
+                return c.execute('SELECT event_key FROM storage_keys WHERE kind=? AND source_id=?',[kind,source]).fetch_arrow_table()
+            q='SELECT * FROM cdc_events WHERE source_id=?' if benchmark else eligible()
+            args=[source] if benchmark else [source,cutoff(kind)]
             if not benchmark:
-                q+=' AND sample_timestamp<?'; args=[cutoff(kind)]
-                # Attach only the narrow key list, not the RAW database.
-                keys=c.execute('SELECT event_key FROM storage_keys WHERE kind=? AND source_id=?',[kind,source]).fetchdf(); db.register('archive_keys',keys)
-                q='SELECT q.* FROM ('+q+') q ANTI JOIN archive_keys USING(event_key)'
-        db.execute('CREATE TEMP TABLE storage_batch AS SELECT * FROM ('+q+') q ORDER BY '+col+',event_key LIMIT ?',args+[BATCH])
-        day=db.execute('SELECT min('+col+')::DATE FROM storage_batch').fetchone()[0]
-        if day is None: return {'rows':0}
-        db.execute('DELETE FROM storage_batch WHERE '+col+'::DATE<>?',[day])
-        folder=ROOT/('benchmark' if benchmark else kind)/source/day.strftime('%Y/%m/%d'); folder.mkdir(parents=True,exist_ok=True)
-        results=[]
-        for codec in (['uncompressed','snappy','zstd'] if benchmark else ['zstd']):
-            key=uuid.uuid4().hex; p=folder/(key+'.parquet'); tmp=folder/(key+'.partial')
-            try:
-                db.execute(f'COPY storage_batch TO {lit(tmp)} (FORMAT PARQUET, COMPRESSION {codec})'); n=verify(db,tmp,'storage_batch'); digest=sha(tmp); 
-                with tmp.open('rb+') as f: os.fsync(f.fileno())
-                tmp.replace(p)
+                q='SELECT q.* FROM ('+q+') q ANTI JOIN (SELECT event_key FROM storage_keys WHERE kind=? AND source_id=?) a USING(event_key)'
+                args += [kind,source]
+            return c.execute('SELECT * FROM ('+q+') q ORDER BY '+col+',event_key LIMIT ?',args+[BATCH]).fetch_arrow_table()
+        data=manager.call(snapshot)
+        if kind=='analytics':
+            with equipment_connection(source) as db:
+                q='SELECT * FROM process_samples WHERE sample_timestamp IS NOT NULL'; args=[]
                 if not benchmark:
-                    keys=db.execute('SELECT event_key FROM storage_batch').fetchdf(); c.register('new_storage_keys',keys)
-                    c.execute('BEGIN')
-                    try:
-                        c.execute('INSERT INTO storage_manifest VALUES (?,?,?,?,?,?,false)',[key,kind,source,str(p.relative_to(ROOT)),digest,n]); c.execute('INSERT INTO storage_keys SELECT ?,?,event_key FROM new_storage_keys',[kind,source]); c.execute('COMMIT')
-                    except Exception: c.execute('ROLLBACK'); raise
-                    finally: c.unregister('new_storage_keys')
-                results.append(dict(id=key,rows=n,bytes=p.stat().st_size,codec=codec,path=str(p)))
-            finally: tmp.unlink(missing_ok=True)
-        return {'rows':n,'files':results}
-    finally:
-        db.execute('DROP TABLE IF EXISTS temp.storage_batch')
-        if db is not c: db.close()
+                    db.register('archive_keys',data)
+                    q+=' AND sample_timestamp<?'; args=[cutoff(kind)]
+                    q='SELECT q.* FROM ('+q+') q ANTI JOIN archive_keys USING(event_key)'
+                data=db.execute('SELECT * FROM ('+q+') q ORDER BY '+col+',event_key LIMIT ?',args+[BATCH]).fetch_arrow_table()
+        with duckdb.connect(':memory:',config={'threads':'1','memory_limit':'512MB'}) as db:
+            db.register('snapshot_data',data)
+            db.execute('CREATE TEMP TABLE storage_batch AS SELECT * REPLACE (CAST(payload AS JSON) AS payload) FROM snapshot_data' if kind=='raw' else 'CREATE TEMP TABLE storage_batch AS SELECT * FROM snapshot_data')
+            day=db.execute('SELECT min('+col+')::DATE FROM storage_batch').fetchone()[0]
+            if day is None: return {'rows':0}
+            db.execute('DELETE FROM storage_batch WHERE '+col+'::DATE<>?',[day])
+            folder=ROOT/('benchmark' if benchmark else kind)/source/day.strftime('%Y/%m/%d'); folder.mkdir(parents=True,exist_ok=True)
+            results=[]
+            for codec in (['uncompressed','snappy','zstd'] if benchmark else ['zstd']):
+                key=uuid.uuid4().hex; p=folder/(key+'.parquet'); tmp=folder/(key+'.partial')
+                try:
+                    db.execute(f'COPY storage_batch TO {lit(tmp)} (FORMAT PARQUET, COMPRESSION {codec})')
+                    n=verify(db,tmp,'storage_batch'); digest=sha(tmp)
+                    with tmp.open('rb+') as f: os.fsync(f.fileno())
+                    tmp.replace(p)
+                    if not benchmark:
+                        keys=db.execute('SELECT event_key FROM storage_batch').fetch_arrow_table()
+                        def publish(c):
+                            c.register('new_storage_keys',keys)
+                            try:
+                                c.execute('BEGIN')
+                                try:
+                                    c.execute('INSERT INTO storage_manifest VALUES (?,?,?,?,?,?,false)',[key,kind,source,str(p.relative_to(ROOT)),digest,n])
+                                    c.execute('INSERT INTO storage_keys SELECT ?,?,event_key FROM new_storage_keys',[kind,source])
+                                    c.execute('COMMIT')
+                                except Exception: c.execute('ROLLBACK'); raise
+                            finally: c.unregister('new_storage_keys')
+                        manager.call(publish)
+                    results.append(dict(id=key,rows=n,bytes=p.stat().st_size,codec=codec,path=str(p)))
+                finally: tmp.unlink(missing_ok=True)
+            return {'rows':n,'files':results}
+
 def purge(c,key):
     guard(); init(c)
     if not PURGE: raise RuntimeError('Exclusão bloqueada: configuração/backup')
@@ -124,15 +145,9 @@ class Scheduler:
                     w.writerow(r)
                 if AUTO:
                     s=config.SOURCES[i%len(config.SOURCES)]['source_id']; i+=1
-                    def maintain(c):
-                        init(c)
-                        if PURGE:
-                            row=c.execute("SELECT id FROM storage_manifest WHERE kind='raw' AND source_id=? AND NOT purged ORDER BY path LIMIT 1",[s]).fetchone()
-                            if row: return purge(c,row[0])
-                        result=archive(c,'raw',s)
-                        if PURGE and result['rows']: purge(c,result['files'][0]['id'])
-                        return result
-                    self.m.call(maintain)
+                    started=datetime.now()
+                    result=archive(self.m,'raw',s)
+                    logging.info('Storage %s rows=%s elapsed=%s',s,result['rows'],datetime.now()-started)
             except Exception as e: logging.info('Storage: %s',e)
             try:
                 dest=backup.destination()

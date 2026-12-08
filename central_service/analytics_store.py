@@ -3,6 +3,8 @@ import os
 import json
 import logging
 import threading
+from contextlib import contextmanager
+from time import perf_counter
 import duckdb
 from central_service import config
 from processing.signal_mapping import create_signal_mapping_table
@@ -26,16 +28,38 @@ def initialize(c):
         quality_status VARCHAR, processed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)''')
     create_analytics_schema(c)
 
-def sync_batch(raw, source):
+_locks = {s["source_id"]: threading.RLock() for s in config.SOURCES}
+
+def source_lock(source):
+    return _locks[source]
+
+@contextmanager
+def equipment_connection(source):
+    start = perf_counter()
+    with source_lock(source):
+        waited = perf_counter() - start
+        started = perf_counter()
+        c = duckdb.connect(str(source_path(source)), config={
+            'threads': '1', 'memory_limit': '2GB', 'preserve_insertion_order': 'false'
+        })
+        try:
+            initialize(c)
+            yield c
+        finally:
+            c.close()
+            elapsed = perf_counter() - started
+            if waited > 1 or elapsed > 2:
+                logging.warning('Analytics %s wait=%.3fs execution=%.3fs', source, waited, elapsed)
+
+def fetch_batch(raw, source):
     raw.execute('CREATE TABLE IF NOT EXISTS analytics_processed(event_key VARCHAR PRIMARY KEY)')
-    rows = raw.execute('''SELECT e.event_key,e.start_lsn,e.seqval,e.operation,e.received_at,e.payload
+    return raw.execute('''SELECT e.event_key,e.start_lsn,e.seqval,e.operation,e.received_at,e.payload
         FROM cdc_events e ANTI JOIN analytics_processed p ON e.event_key=p.event_key
-        WHERE e.source_id=? AND e.operation IN (2,4) ORDER BY e.received_at,e.event_key LIMIT ?''', [source,min(BATCH,100) if source=="SIG01" else BATCH]).fetchall()
-    with duckdb.connect(str(source_path(source)), config={
-        'threads': '1' if source=='SIG01' else '2', 'memory_limit': '2GB', 'preserve_insertion_order': 'false'
-    }) as c:
-        initialize(c)
-        if not rows: return 0
+        WHERE e.source_id=? AND e.operation IN (2,4) ORDER BY e.received_at,e.event_key LIMIT ?''', [source,BATCH]).fetchall()
+
+def materialize_batch(source, rows):
+    if not rows: return
+    with equipment_connection(source) as c:
         c.execute('BEGIN')
         try:
             c.execute('CREATE TEMP TABLE incoming(event_key VARCHAR,start_lsn BLOB,seqval BLOB,operation UTINYINT,received_at TIMESTAMP,payload JSON)')
@@ -47,6 +71,7 @@ def sync_batch(raw, source):
             c.unregister('incoming_frame')
             inventory=c.execute('SELECT j.key,list(DISTINCT j.type) FROM incoming e,json_each(e.payload) j GROUP BY j.key').fetchall()
             columns={r[1].lower():(r[1],r[2]) for r in c.execute("PRAGMA table_info('process_samples')").fetchall()}
+            mapping={r[0]:(r[1],r[2]) for r in c.execute("SELECT tag_name,data_type,source_json_types FROM signal_mapping").fetchall()}
             tags=[]
             reserved={x.lower() for x in CONTROL_COLUMNS+['processed_at']}
             for tag,types in inventory:
@@ -64,7 +89,8 @@ def sync_batch(raw, source):
                 else:
                     c.execute(f'ALTER TABLE process_samples ADD COLUMN {qi(tag)} {dtype}')
                     columns[tag.lower()]=(tag,dtype)
-                c.execute('''INSERT INTO signal_mapping(tag_name,data_type,source_json_types,is_analytical,source,updated_at)
+                if mapping.get(tag) != (dtype,','.join(sorted(types))):
+                    c.execute('''INSERT INTO signal_mapping(tag_name,data_type,source_json_types,is_analytical,source,updated_at)
                     VALUES (?,?,?,?,?,now()) ON CONFLICT(tag_name) DO UPDATE SET data_type=excluded.data_type,
                     source_json_types=excluded.source_json_types,updated_at=excluded.updated_at''',
                     [tag,dtype,','.join(sorted(types)),not tag.lower().endswith('_quality') and tag.lower()!='e3timestamp',source])
@@ -107,6 +133,8 @@ def sync_batch(raw, source):
             c.execute('COMMIT')
         except Exception:
             c.execute('ROLLBACK'); raise
+
+def mark_batch(raw, rows):
     # Mark only after the analytical transaction commits; replay is idempotent.
     import pandas as pd
     raw.register('processed_batch',pd.DataFrame({'event_key':[r[0] for r in rows]}))
@@ -124,6 +152,13 @@ class Processor:
             count=0
             for s in config.SOURCES:
                 if self.stop.is_set(): break
-                try: count+=self.manager.call(lambda c:sync_batch(c,s['source_id']))
+                try:
+                    source=s['source_id']
+                    started=perf_counter()
+                    rows=self.manager.call(lambda c:fetch_batch(c,source))
+                    if rows:
+                        materialize_batch(source,rows)
+                        count+=self.manager.call(lambda c:mark_batch(c,rows))
+                        logging.info('Analytics %s rows=%d elapsed=%.3fs',source,len(rows),perf_counter()-started)
                 except Exception: logging.exception('Processamento %s',s['source_id'])
             self.stop.wait(0.2 if count else 5)

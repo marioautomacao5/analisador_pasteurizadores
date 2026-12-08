@@ -2,7 +2,7 @@ import duckdb
 from fastapi import APIRouter, Request, HTTPException
 from services import catalog, analytics_service, calculus, profile_service, workbench
 from services.wire import encode,decode
-from central_service.analytics_store import source_path,initialize
+from central_service.analytics_store import source_path,initialize,equipment_connection
 
 router=APIRouter()
 GROUPS={catalog:'catalog values period',analytics_service:'definitions put_condition put_formula put_indicator put_study eval_condition eval_formula run',calculus:'calculate_from_database persist_calculus_run list_calculus_runs',profile_service:'capsules build list_profiles load compare',workbench:'save_cleansing_recipe list_cleansing_recipes persist_cleansed_series list_cleansed_runs value_search list_runs intervals_for_run capsules_for_run aligned_capsule_curves materialize_formula list_derived_runs'}
@@ -39,11 +39,11 @@ def invoke(source:str,operation:str,body:dict,request:Request):
     try:
         path=source_path(source)
         args=decode(body['args']); kwargs=decode(body['kwargs'])
-        def work(raw):
-            with duckdb.connect(str(path),config={'threads':'1','memory_limit':'2GB','preserve_insertion_order':'false'}) as c:
-                initialize(c)
+        def work():
+            with equipment_connection(source) as c:
                 from services.derived_catalog import prepare
-                prepare(c)
+                if operation not in {"catalog", "period", "count_capsules", "derived_values"}:
+                    prepare(c)
                 result=OPERATIONS[operation](c,*args,**kwargs)
                 if operation=="catalog":
                     for item in result:
@@ -52,7 +52,7 @@ def invoke(source:str,operation:str,body:dict,request:Request):
                         item["root_signal_ids"]=[source+":"+t for t in item.get("root_signals",[item["tag_name"]])]
                         item["parent_signal_ids"]=[source+":"+t for t in item.get("parent_signals",[])]
                 return result
-        return encode(request.app.state.manager.call(work))
+        return encode(work())
     except Exception as e: raise HTTPException(400,str(e)) from e
 
 @router.get('/api/v3/status')
@@ -60,14 +60,16 @@ def processing_status(request:Request):
     from central_service import config
     def work(raw):
         raw.execute('CREATE TABLE IF NOT EXISTS analytics_processed(event_key VARCHAR PRIMARY KEY)')
-        result=[]
-        for s in config.SOURCES:
-            sid=s['source_id']
-            eligible,done=raw.execute('''SELECT count(*),count(p.event_key) FROM cdc_events e LEFT JOIN analytics_processed p USING(event_key) WHERE e.source_id=? AND e.operation IN (2,4)''',[sid]).fetchone()
-            with duckdb.connect(str(source_path(sid)),config={'threads':'1','memory_limit':'2GB'}) as c:
-                initialize(c)
-                total,valid,first,last=c.execute("SELECT count(*),count(*) FILTER(WHERE quality_status='VALID'),min(sample_timestamp),max(sample_timestamp) FROM process_samples").fetchone()
-                tags=c.execute('SELECT count(*) FROM signal_mapping').fetchone()[0]
-            result.append(dict(source_id=sid,eligible=eligible,processed=done,pending=eligible-done,samples=total,valid=valid,signals=tags,first=first,last=last))
-        return result
-    return request.app.state.manager.call(work)
+        return raw.execute("""SELECT e.source_id,count(*),count(p.event_key)
+            FROM cdc_events e LEFT JOIN analytics_processed p USING(event_key)
+            WHERE e.operation IN (2,4) GROUP BY e.source_id""").fetchall()
+    counts={sid:(eligible,done) for sid,eligible,done in request.app.state.manager.call(work)}
+    result=[]
+    for s in config.SOURCES:
+        sid=s['source_id']
+        eligible,done=counts.get(sid,(0,0))
+        with equipment_connection(sid) as c:
+            total,valid,first,last=c.execute("SELECT count(*),count(*) FILTER(WHERE quality_status='VALID'),min(sample_timestamp),max(sample_timestamp) FROM process_samples").fetchone()
+            tags=c.execute('SELECT count(*) FROM signal_mapping').fetchone()[0]
+        result.append(dict(source_id=sid,eligible=eligible,processed=done,pending=eligible-done,samples=total,valid=valid,signals=tags,first=first,last=last))
+    return result
