@@ -31,12 +31,114 @@ LABELS = {
     "is_not_null": "não é nulo",
 }
 
+DEFAULT_EXPRESSION = {
+    "operator": "and",
+    "conditions": [
+        {
+            "operator": "greater_equal",
+            "signal": "TT07",
+            "value": 98
+        },
+        {
+            "operator": "less_equal",
+            "signal": "TT07",
+            "value": 103
+        }
+    ]
+}
+
+
+# ==========================================================
+# FUNÇÕES AUXILIARES
+# ==========================================================
+
+def format_json(expression):
+
+    if isinstance(expression, str):
+        expression = json.loads(expression)
+
+    return json.dumps(
+        expression,
+        indent=4,
+        ensure_ascii=False
+    )
+
+
+def load_advanced_condition(registered):
+
+    selected = st.session_state.get(
+        "adv_condition_selector", ""
+    )
+
+    if not selected:
+
+        st.session_state["adv_condition_id"] = ""
+        st.session_state["adv_condition_name"] = ""
+        st.session_state["adv_condition_desc"] = ""
+
+        st.session_state["adv_condition_json"] = format_json(
+            DEFAULT_EXPRESSION
+        )
+
+        return
+
+    row = registered[selected]
+
+    # Converte antes de atualizar os campos.
+    expression = format_json(row["expression"])
+
+    st.session_state["adv_condition_id"] = row["condition_id"]
+
+    st.session_state["adv_condition_name"] = (
+        row.get("name")
+        or row.get("condition_name")
+        or ""
+    )
+
+    st.session_state["adv_condition_desc"] = (
+        row.get("description") or ""
+    )
+
+    st.session_state["adv_condition_json"] = expression
+
+
+def save_condition(cid, name, expression, description):
+
+    if not cid.strip():
+        raise ValueError("Informe o ID da Condition.")
+
+    if not name.strip():
+        raise ValueError("Informe o nome da Condition.")
+
+    if not isinstance(expression, dict):
+        raise ValueError("A expressão deve ser um objeto JSON.")
+
+    with database(False) as c:
+
+        put_condition(
+            c,
+            cid.strip(),
+            name.strip(),
+            expression,
+            description
+        )
+
+
+def refresh_definitions():
+
+    with database(True) as c:
+        return definitions(c)
+
+
+# ==========================================================
+# PÁGINA PRINCIPAL
+# ==========================================================
 
 def render():
 
-    # ==========================================================
+    # ======================================================
     # ESTILO VISUAL
-    # ==========================================================
+    # ======================================================
 
     st.markdown("""
         <style>
@@ -54,17 +156,17 @@ def render():
     st.title("Conditions — construtor de condições")
 
     st.caption(
-        "Crie regras simples ou compostas. "
-        "As expressões são salvas no motor analytics existente."
+        "Crie, edite e avalie condições simples ou compostas."
     )
 
     try:
 
-        # ======================================================
-        # CARREGAMENTO DO CATÁLOGO E DEFINIÇÕES
-        # ======================================================
+        # ==================================================
+        # CATÁLOGO E DEFINIÇÕES
+        # ==================================================
 
         with database(True) as c:
+
             tags = [
                 x["tag_name"]
                 for x in catalog(c, True)
@@ -76,11 +178,14 @@ def render():
             st.warning("Nenhum sinal analítico disponível.")
             return
 
-        # ======================================================
+        # ==================================================
         # CONSTRUTOR VISUAL
-        # ======================================================
+        # ==================================================
 
-        with st.expander("Construtor visual", expanded=True):
+        with st.expander(
+            "Construtor visual",
+            expanded=True
+        ):
 
             a, b = st.columns(2)
 
@@ -124,9 +229,9 @@ def render():
 
             clauses = []
 
-            # ==================================================
+            # ==============================================
             # GERAÇÃO DINÂMICA DAS REGRAS
-            # ==================================================
+            # ==============================================
 
             for i in range(int(count)):
 
@@ -149,8 +254,6 @@ def render():
                     format_func=lambda v: LABELS[v]
                 )
 
-                # Operador entre
-
                 if op == "between":
 
                     lo = z.number_input(
@@ -159,7 +262,7 @@ def render():
                         key=f"cond_lo_{i}"
                     )
 
-                    hi = st.number_input(
+                    hi = z.number_input(
                         f"Máximo {i + 1}",
                         value=100.0,
                         key=f"cond_hi_{i}"
@@ -172,16 +275,12 @@ def render():
                         "maximum": hi
                     })
 
-                # Operadores sem valor numérico
-
                 elif op in ("is_null", "is_not_null"):
 
                     clauses.append({
                         "operator": op,
                         "signal": sig
                     })
-
-                # Operadores convencionais
 
                 else:
 
@@ -199,9 +298,9 @@ def render():
 
             st.divider()
 
-            # ==================================================
+            # ==============================================
             # CONSTRUÇÃO DA EXPRESSÃO
-            # ==================================================
+            # ==============================================
 
             expression = (
                 clauses[0]
@@ -212,15 +311,13 @@ def render():
                 }
             )
 
-            # Pré-visualização da expressão
-
             with st.expander("Visualizar expressão JSON"):
 
                 st.json(expression)
 
-            # ==================================================
-            # SALVAMENTO DA CONDITION
-            # ==================================================
+            # ==============================================
+            # SALVAR CONDITION VISUAL
+            # ==============================================
 
             if st.button(
                 "Salvar Condition",
@@ -230,16 +327,6 @@ def render():
 
                 try:
 
-                    if not cid.strip():
-                        raise ValueError(
-                            "Informe o ID da Condition."
-                        )
-
-                    if not name.strip():
-                        raise ValueError(
-                            "Informe o nome da Condition."
-                        )
-
                     for i, clause in enumerate(clauses):
 
                         if clause["operator"] == "between":
@@ -248,47 +335,119 @@ def render():
 
                                 raise ValueError(
                                     f"Regra {i + 1}: "
-                                    "o mínimo não pode superar o máximo."
+                                    "o mínimo não pode superar "
+                                    "o máximo."
                                 )
 
                     with st.spinner("Salvando Condition..."):
 
-                        with database(False) as c:
-
-                            put_condition(
-                                c,
-                                cid.strip(),
-                                name.strip(),
-                                expression,
-                                description
-                            )
+                        save_condition(
+                            cid,
+                            name,
+                            expression,
+                            description
+                        )
 
                     st.success(
-                        f"Condition '{cid.strip()}' salva com sucesso."
+                        f"Condition '{cid.strip()}' "
+                        "salva com sucesso."
                     )
 
-                    # Atualiza as definições cadastradas
-
-                    with database(True) as c:
-                        defs = definitions(c)
+                    defs = refresh_definitions()
 
                 except Exception as exc:
                     error(exc)
 
-        # ======================================================
+        # ==================================================
         # EDITOR AVANÇADO JSON
-        # ======================================================
+        # ==================================================
 
         with st.expander(
             "Editor avançado JSON — expressões aninhadas"
         ):
 
-            adv_id = st.text_input(
+            registered_conditions = {
+                row["condition_id"]: row
+                for row in defs.get("conditions", [])
+            }
+
+            # ==============================================
+            # INICIALIZAÇÃO DO EDITOR
+            # ==============================================
+
+            defaults = {
+                "adv_condition_id": "",
+                "adv_condition_name": "",
+                "adv_condition_desc": "",
+                "adv_condition_json": format_json(
+                    DEFAULT_EXPRESSION
+                ),
+            }
+
+            for key, value in defaults.items():
+
+                if key not in st.session_state:
+                    st.session_state[key] = value
+
+            # ==============================================
+            # SELEÇÃO DE CONDITION EXISTENTE
+            # ==============================================
+
+            st.selectbox(
+                "Selecionar Condition existente",
+                options=[""] + sorted(registered_conditions),
+                format_func=lambda x: (
+                    f"{x} — "
+                    f"{registered_conditions[x].get('name') or registered_conditions[x].get('condition_name') or ''}"
+                    if x
+                    else "Nova Condition"
+                ),
+                key="adv_condition_selector",
+                on_change=load_advanced_condition,
+                args=(registered_conditions,)
+            )
+
+            selected = st.session_state.get(
+                "adv_condition_selector", ""
+            )
+
+            if selected:
+
+                st.caption(
+                    f"Editando Condition: {selected}"
+                )
+
+            else:
+
+                st.caption(
+                    "Modo de criação de uma nova Condition."
+                )
+
+            # ==============================================
+            # RECARREGAR OU LIMPAR EDITOR
+            # ==============================================
+
+            st.button(
+                "Recarregar Condition"
+                if selected
+                else "Limpar editor",
+                key="reload_condition_advanced",
+                on_click=load_advanced_condition,
+                args=(registered_conditions,)
+            )
+
+            # ==============================================
+            # METADADOS DA CONDITION
+            # ==============================================
+
+            a, b = st.columns(2)
+
+            adv_id = a.text_input(
                 "ID da Condition avançada",
                 key="adv_condition_id"
             )
 
-            adv_name = st.text_input(
+            adv_name = b.text_input(
                 "Nome da Condition avançada",
                 key="adv_condition_name"
             )
@@ -298,38 +457,21 @@ def render():
                 key="adv_condition_desc"
             )
 
-            default_json = json.dumps(
-                {
-                    "operator": "and",
-                    "conditions": [
-                        {
-                            "operator": "greater_equal",
-                            "signal": "TT07",
-                            "value": 98
-                        },
-                        {
-                            "operator": "less_equal",
-                            "signal": "TT07",
-                            "value": 103
-                        }
-                    ]
-                },
-                indent=4,
-                ensure_ascii=False
-            )
+            # ==============================================
+            # EDITOR JSON
+            # ==============================================
 
             raw = st.text_area(
                 "Expressão JSON",
-                value=default_json,
                 height=350,
                 key="adv_condition_json"
             )
 
             x, y = st.columns(2)
 
-            # ==================================================
-            # VALIDAÇÃO JSON
-            # ==================================================
+            # ==============================================
+            # VALIDAR JSON
+            # ==============================================
 
             if x.button(
                 "Validar JSON",
@@ -339,6 +481,11 @@ def render():
                 try:
 
                     parsed = json.loads(raw)
+
+                    if not isinstance(parsed, dict):
+                        raise ValueError(
+                            "A expressão deve ser um objeto JSON."
+                        )
 
                     st.json(parsed)
 
@@ -350,12 +497,14 @@ def render():
                 except Exception as exc:
                     error(exc)
 
-            # ==================================================
-            # SALVAMENTO DA CONDITION AVANÇADA
-            # ==================================================
+            # ==============================================
+            # SALVAR OU ATUALIZAR CONDITION
+            # ==============================================
 
             if y.button(
-                "Salvar Condition avançada",
+                "Atualizar Condition"
+                if selected
+                else "Salvar Condition avançada",
                 type="primary",
                 key="save_condition_advanced"
             ):
@@ -364,43 +513,37 @@ def render():
 
                     parsed = json.loads(raw)
 
-                    if not adv_id.strip():
+                    if selected and adv_id.strip() != selected:
+
                         raise ValueError(
-                            "Informe o ID da Condition."
+                            "Para atualizar uma Condition, "
+                            "mantenha seu ID original. "
+                            "Para criar outra, selecione "
+                            "'Nova Condition'."
                         )
 
-                    if not adv_name.strip():
-                        raise ValueError(
-                            "Informe o nome da Condition."
+                    with st.spinner("Salvando Condition..."):
+
+                        save_condition(
+                            adv_id,
+                            adv_name,
+                            parsed,
+                            adv_desc
                         )
-
-                    with st.spinner(
-                        "Salvando Condition avançada..."
-                    ):
-
-                        with database(False) as c:
-
-                            put_condition(
-                                c,
-                                adv_id.strip(),
-                                adv_name.strip(),
-                                parsed,
-                                adv_desc
-                            )
 
                     st.success(
-                        "Condition avançada salva com sucesso."
+                        f"Condition '{adv_id.strip()}' "
+                        "salva com sucesso."
                     )
 
-                    with database(True) as c:
-                        defs = definitions(c)
+                    defs = refresh_definitions()
 
                 except Exception as exc:
                     error(exc)
 
-        # ======================================================
+        # ==================================================
         # CONDITIONS CADASTRADAS
-        # ======================================================
+        # ==================================================
 
         st.divider()
 
@@ -423,6 +566,10 @@ def render():
                 hide_index=True
             )
 
+            # ==============================================
+            # SELEÇÃO PARA AVALIAÇÃO
+            # ==============================================
+
             chosen = st.selectbox(
                 "Condition para avaliação",
                 [
@@ -434,9 +581,9 @@ def render():
 
             start, end = period("condition_eval")
 
-            # ==================================================
+            # ==============================================
             # AVALIAÇÃO DA CONDITION
-            # ==================================================
+            # ==============================================
 
             if st.button(
                 "Avaliar Condition",
@@ -445,6 +592,11 @@ def render():
             ):
 
                 try:
+
+                    if start >= end:
+                        raise ValueError(
+                            "O início deve ser anterior ao fim."
+                        )
 
                     with st.spinner("Avaliando Condition..."):
 
