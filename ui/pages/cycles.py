@@ -1,39 +1,135 @@
+"""Cadastro, edição e execução independente de estudos via API existente."""
 import streamlit as st
-from services.remote import database
-from services.remote import definitions, put_study, run
-from services.remote import capsules_for_run, list_runs
+from services.remote import (SOURCE, database, definitions, put_study, run,
+                             capsules_for_run, list_runs)
 from ui.components import period, error
 
+TYPES = ['PRODUCTION_CYCLE', 'CIP_CYCLE', 'BATCH', 'PROCESS_STATE', 'CUSTOM']
+
+
+def _options(rows, field, saved):
+    return list(dict.fromkeys([r[field] for r in rows if r.get('active', True)] + list(saved)))
+
+
 def render():
-    st.title("Estudos, ciclos e execução analítica")
-    st.caption("Configure Conditions, indicadores e parâmetros de segmentação; o motor executa detecção, Capsules e agregações.")
+    # AJ071: readable study description on the dark application theme.
+    st.markdown("""
+        <style>
+        [data-testid="stTextArea"] [data-baseweb="textarea"],
+        [data-testid="stTextArea"] [data-baseweb="textarea"] > div,
+        [data-testid="stTextArea"] textarea {
+            background-color: #F8FAFC !important;
+        }
+        [data-testid="stTextArea"] textarea {
+            color: #1F2937 !important;
+            -webkit-text-fill-color: #1F2937 !important;
+            caret-color: #1F2937 !important;
+            opacity: 1 !important;
+        }
+        [data-testid="stTextArea"] textarea::placeholder {
+            color: #64748B !important;
+            -webkit-text-fill-color: #64748B !important;
+            opacity: 1 !important;
+        }
+        </style>
+    """, unsafe_allow_html=True)
+    st.title('Estudos, ciclos e execução analítica')
+    source = SOURCE.get()
+    prefix = f'cycles_{source}_'
     try:
-        with database(True) as c: d=definitions(c)
-        conds=[x for x in d["conditions"] if x["active"]]; indicators=[x for x in d["indicators"] if x["active"]]
-        if not conds: st.warning("Cadastre Conditions antes de criar um estudo."); return
-        with st.form("study_run_form"):
-            a,b=st.columns(2); sid=a.text_input("ID do estudo","ESTUDO_CICLOS"); name=b.text_input("Nome","Segmentação de ciclos")
-            description=st.text_area("Objetivo do estudo", "Segmentação de estados e rastreabilidade de ciclos")
-            selected=st.multiselect("Conditions que definem estados / ciclos",[x["condition_id"] for x in conds],default=[x["condition_id"] for x in conds])
-            selected_ind=st.multiselect("Indicadores a calcular por Capsule",[x["indicator_id"] for x in indicators])
-            a,b,c=st.columns(3); captype=a.selectbox("Tipo de Capsule",["PRODUCTION_CYCLE","CIP_CYCLE","BATCH","PROCESS_STATE","CUSTOM"]); gap=b.number_input("Lacuna máxima (s)",1.0,3600.0,120.0); merge=c.number_input("Unir intervalos próximos (s)",0.0,3600.0,0.0)
-            start,end=period("study_period")
-            submitted=st.form_submit_button("Salvar e executar estudo",type="primary")
-        if submitted:
-            try:
-                if not sid.strip() or not name.strip() or not selected: raise ValueError("Informe ID, nome e pelo menos uma Condition.")
+        with database(True) as c:
+            d = definitions(c)
+        studies = {s['study_id']: s for s in d['studies']}
+        active = {k: v for k, v in studies.items() if v.get('active', True)}
+        if st.session_state.pop(prefix+'saved', False):
+            st.success('Estudo salvo com sucesso.')
+        tab = st.radio('Operação', ['Cadastro e edição', 'Executar estudo', 'Histórico'],
+                       horizontal=True, key=prefix+'tab')
+        if tab == 'Cadastro e edição':
+            mode = st.radio('Modo', ['Novo estudo', 'Editar existente'], horizontal=True, key=prefix+'mode')
+            editing = mode == 'Editar existente'
+            if editing and not active:
+                st.info('Nenhum estudo ativo disponível para edição.'); return
+            chosen = st.selectbox('Estudo cadastrado', list(active), key=prefix+'edit') if editing else None
+            old = active[chosen] if editing else {}
+            if editing and str(old.get('version', '1')) not in ('1', '1.0'):
+                st.warning('A API não permite preservar explicitamente a versão. A edição pode redefini-la.')
+            cfg = dict(old.get('config') or {})
+            key = prefix + ('edit_'+chosen if editing else 'new') + '_'
+            conds = list(old.get('condition_ids') or [])
+            forms = list(old.get('formula_ids') or [])
+            inds = list(old.get('indicator_ids') or [])
+            types = list(dict.fromkeys(TYPES + [cfg.get('capsule_type', TYPES[0])]))
+            with st.form(key+'form'):
+                sid = st.text_input('ID do estudo', value=chosen or '', disabled=editing, key=key+'id')
+                name = st.text_input('Nome', value=old.get('name') or '', key=key+'name')
+                desc = st.text_area('Objetivo do estudo', value=old.get('description') or '', key=key+'desc')
+                selected = st.multiselect('Conditions que definem estados / ciclos', _options(d['conditions'], 'condition_id', conds), default=conds, key=key+'conds')
+                selected_forms = st.multiselect('Fórmulas', _options(d['formulas'], 'formula_id', forms), default=forms, key=key+'forms')
+                selected_ind = st.multiselect('Indicadores a calcular por Capsule', _options(d['indicators'], 'indicator_id', inds), default=inds, key=key+'inds')
+                a,b,c = st.columns(3)
+                captype = a.selectbox('Tipo de Capsule', types, index=types.index(cfg.get('capsule_type', TYPES[0])), key=key+'type')
+                gap = b.number_input('Lacuna máxima (s)', min_value=1.0, max_value=3600.0, value=float(cfg.get('max_gap_seconds', 120)), key=key+'gap')
+                merge = c.number_input('Unir intervalos próximos (s)', min_value=0.0, max_value=3600.0, value=float(cfg.get('merge_gap_seconds', 0)), key=key+'merge')
+                confirm = st.checkbox('Confirmo a atualização da definição existente', key=key+'confirm') if editing else True
+                submitted = st.form_submit_button('Salvar alterações' if editing else 'Cadastrar estudo', type='primary')
+            if submitted:
+                sid = chosen if editing else sid.strip()
+                if not sid or not name.strip() or not selected:
+                    raise ValueError('Informe ID, nome e pelo menos uma Condition.')
+                if not confirm:
+                    raise ValueError('Confirme a atualização antes de salvar.')
+                cfg.setdefault('aggregation', 'mean')
+                cfg.setdefault('group_by', ['indicator', 'capsule_type'])
+                cfg.update(capsule_type=captype, max_gap_seconds=gap, merge_gap_seconds=merge)
                 with database(False) as c:
-                    put_study(c,sid.strip(),name.strip(),selected,indicators=selected_ind,description=description,config={"capsule_type":captype,"max_gap_seconds":gap,"merge_gap_seconds":merge,"aggregation":"mean","group_by":["indicator","capsule_type"]})
-                    result=run(c,sid.strip(),start,end)
-                st.success("Execução concluída."); st.json(result)
-            except Exception as exc: error(exc)
-        st.subheader("Execuções anteriores")
-        with database(True) as c: runs=list_runs(c)
-        if runs.empty: st.info("Nenhuma execução registrada.")
+                    current = {s['study_id']: s for s in definitions(c)['studies']}
+                    if not editing and sid in current:
+                        raise ValueError('ID existente. Utilize Editar existente.')
+                    if editing and current.get(sid) != old:
+                        raise ValueError('Definição alterada por outra sessão. Recarregue a página.')
+                    put_study(c, sid, name.strip(), selected, formulas=selected_forms,
+                              indicators=selected_ind, description=desc, config=cfg)
+                st.session_state[prefix+'saved'] = True
+                st.rerun()
+        elif tab == 'Executar estudo':
+            if not active:
+                st.info('Cadastre um estudo antes de executar.'); return
+            sid = st.selectbox('Estudo cadastrado', list(active), key=prefix+'execute')
+            study = active[sid]
+            st.write(study['name'])
+            st.text(study.get('description') or '')
+            st.write('Conditions:', ', '.join(study.get('condition_ids') or []))
+            st.write('Indicadores:', ', '.join(study.get('indicator_ids') or []) or 'Nenhum')
+            with st.expander('Configuração do estudo'):
+                st.json(study.get('config') or {})
+            with st.form(prefix+'run_form'):
+                start,end = period(prefix+'period')
+                submitted = st.form_submit_button('Executar estudo', type='primary')
+            if submitted:
+                if start >= end:
+                    raise ValueError('A data final deve ser posterior à inicial.')
+                with st.spinner('Executando estudo...'):
+                    with database(False) as c:
+                        result = run(c, sid, start, end)
+                st.success('Execução retornada pelo motor analítico.')
+                st.json(result)
         else:
-            st.dataframe(runs,use_container_width=True)
-            chosen=st.selectbox("Execução para inspecionar",runs.run_id.tolist())
-            with database(True) as c: caps=capsules_for_run(c,chosen)
-            st.write(f"Capsules geradas: **{len(caps)}**")
-            if not caps.empty: st.dataframe(caps,use_container_width=True)
-    except Exception as exc: error(exc)
+            st.caption('Histórico das últimas 200 execuções retornadas pela API.')
+            with database(True) as c:
+                runs = list_runs(c)
+            if runs.empty:
+                st.info('Nenhuma execução registrada.'); return
+            ids = sorted(runs.study_id.dropna().unique().tolist())
+            selected = st.selectbox('Filtrar por estudo', [None]+ids, format_func=lambda x: 'Todos os estudos' if x is None else x, key=prefix+'filter')
+            if selected is not None:
+                runs = runs[runs.study_id == selected]
+            st.dataframe(runs, width='stretch')
+            chosen = st.selectbox('Execução para inspecionar', runs.run_id.tolist(), key=prefix+'inspect')
+            with database(True) as c:
+                caps = capsules_for_run(c, chosen)
+            st.write(f'Capsules geradas: **{len(caps)}**')
+            if not caps.empty:
+                st.dataframe(caps, width='stretch')
+    except Exception as exc:
+        error(exc)
