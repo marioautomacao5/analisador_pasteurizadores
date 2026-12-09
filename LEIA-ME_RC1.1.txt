@@ -1,0 +1,17 @@
+Industrial Analytics RC1.1 — candidata à homologação, patch cumulativo RC1.
+Parar Streamlit e serviço central normalmente. Fazer backup dos cinco arquivos
+substituídos, configurações e bancos com serviço parado. Não apagar WAL.
+Extrair na raiz do projeto. Preservar storage/backup.py, .env e dados.
+Dependência adicional: pyarrow (python -m pip install pyarrow).
+python -m compileall -q central_service storage
+Reiniciar com os comandos habituais (um único worker Uvicorn).
+Arquivamento usa snapshots Arrow, lock por equipamento e compressão fora da fila
+RAW; publicação do manifesto continua transacional. Purga desabilitada inclusive
+manual durante homologação. Restauração e backup existentes preservados.
+Arquivos órfãos após falha de publicação podem permanecer; não apagar automaticamente.
+Consultas de seleção RAW e restauração ainda podem ocupar a fila RAW.
+Validar /health, /api/v3/status, checkpoints, consultas 1h/12h, arquivamento RAW e
+analytics, benchmark e backup. Conferir contagens e SHA-256. Monitorar 72h e 7 dias.
+Rollback: parar serviços e restaurar cinco arquivos originais, sem reset de CDC.
+Somente compilação sintática verificada; DuckDB/Arrow e storage/backup.py não
+estão disponíveis neste ambiente para testes integrados. Não homologado.

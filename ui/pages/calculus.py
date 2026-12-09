@@ -1,3 +1,4 @@
+from ui import selection_labels as sl
 import streamlit as st
 import plotly.express as px
 
@@ -9,13 +10,13 @@ from ui.components import period, error
 from ui.chart_controls import interactive_chart
 
 
-def _render_calculus(tags, conditions):
+def _render_calculus(tags, conditions, tag_rows):
     st.subheader("Cálculo discreto — geração de sinais derivados")
     st.caption("Integração trapezoidal e derivadas numéricas em timestamps reais. Os resultados são armazenados em ui_calculus_*; process_samples permanece intacta.")
     with st.form("discrete_calculus_form"):
         a,b,c=st.columns(3)
         name=a.text_input("Nome do sinal derivado",placeholder="Volume acumulado FT")
-        signal=b.selectbox("Sinal de origem",tags,key="calc_source")
+        signal=b.selectbox("Sinal de origem",tags,key="calc_source",format_func=sl.fmt(sl.signals(tag_rows)))
         operation=c.selectbox("Operação",["Integral acumulada","Derivada"])
         d,e,f=st.columns(3)
         order=d.selectbox("Ordem do cálculo",[1,2,3,4,5])
@@ -24,7 +25,7 @@ def _render_calculus(tags, conditions):
         g,h,i=st.columns(3)
         initial=g.number_input("Valor inicial / reset da integral",value=0.0,format="%.6f",disabled=operation!="Integral acumulada")
         condition_options=["(Sem Condition — série inteira)"]+[x["condition_id"] for x in conditions]
-        condition=h.selectbox("Condition para segmentar/resetar",condition_options)
+        condition=h.selectbox("Condition para segmentar/resetar",condition_options,format_func=sl.fmt(sl.named(conditions,"condition_id")))
         unit=i.text_input("Unidade do sinal derivado",placeholder="Ex.: m³, L, °C/min")
         st.caption("Com Condition, o cálculo só ocorre nos trechos em que ela é verdadeira; cada trecho ativo reinicia a integral no valor inicial. Lacunas maiores que o gap máximo também iniciam novo segmento.")
         st.warning("Derivadas de ordem 2 ou superior amplificam ruído. Valide a qualidade do sinal e considere aplicar Signal Cleansing antes da análise.")
@@ -83,7 +84,7 @@ def render():
             st.info("Catálogo analítico vazio.")
             return
 
-        _render_calculus(tags, defs["conditions"])
+        _render_calculus(tags, defs["conditions"], tag_rows)
 
     except Exception as exc:
         error(exc)

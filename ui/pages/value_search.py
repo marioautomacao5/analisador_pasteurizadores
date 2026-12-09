@@ -1,3 +1,4 @@
+from ui import selection_labels as sl
 import streamlit as st
 import plotly.express as px
 
@@ -29,10 +30,8 @@ def render():
 
     try:
         with database(True) as c:
-            tags = [
-                x["tag_name"]
-                for x in catalog(c, True)
-            ]
+            tag_rows = catalog(c, True)
+            tags = [x["tag_name"] for x in tag_rows]
 
         if not tags:
             st.info("Catálogo analítico vazio.")
@@ -43,7 +42,7 @@ def render():
 
             a, b = st.columns(2)
 
-            signal = a.selectbox("Sinal", tags)
+            signal = a.selectbox("Sinal", tags, format_func=sl.fmt(sl.signals(tag_rows)))
             op = b.selectbox("Critério", OPS)
 
             x, y, z = st.columns(3)

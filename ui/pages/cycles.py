@@ -1,3 +1,4 @@
+from ui import selection_labels as sl
 """Cadastro, edição e execução independente de estudos via API existente."""
 import streamlit as st
 from services.remote import (SOURCE, database, definitions, put_study, run,
@@ -50,7 +51,7 @@ def render():
             editing = mode == 'Editar existente'
             if editing and not active:
                 st.info('Nenhum estudo ativo disponível para edição.'); return
-            chosen = st.selectbox('Estudo cadastrado', list(active), key=prefix+'edit') if editing else None
+            chosen = st.selectbox('Estudo cadastrado', list(active), format_func=sl.fmt(sl.named(d['studies'],'study_id')), key=prefix+'edit') if editing else None
             old = active[chosen] if editing else {}
             if editing and str(old.get('version', '1')) not in ('1', '1.0'):
                 st.warning('A API não permite preservar explicitamente a versão. A edição pode redefini-la.')
@@ -64,11 +65,11 @@ def render():
                 sid = st.text_input('ID do estudo', value=chosen or '', disabled=editing, key=key+'id')
                 name = st.text_input('Nome', value=old.get('name') or '', key=key+'name')
                 desc = st.text_area('Objetivo do estudo', value=old.get('description') or '', key=key+'desc')
-                selected = st.multiselect('Conditions que definem estados / ciclos', _options(d['conditions'], 'condition_id', conds), default=conds, key=key+'conds')
-                selected_forms = st.multiselect('Fórmulas', _options(d['formulas'], 'formula_id', forms), default=forms, key=key+'forms')
-                selected_ind = st.multiselect('Indicadores a calcular por Capsule', _options(d['indicators'], 'indicator_id', inds), default=inds, key=key+'inds')
+                selected = st.multiselect('Conditions que definem estados / ciclos', _options(d['conditions'], 'condition_id', conds), default=conds, format_func=sl.fmt(sl.named(d['conditions'],'condition_id')), key=key+'conds')
+                selected_forms = st.multiselect('Fórmulas', _options(d['formulas'], 'formula_id', forms), default=forms, format_func=sl.fmt(sl.named(d['formulas'],'formula_id')), key=key+'forms')
+                selected_ind = st.multiselect('Indicadores a calcular por Capsule', _options(d['indicators'], 'indicator_id', inds), default=inds, format_func=sl.fmt(sl.named(d['indicators'],'indicator_id')), key=key+'inds')
                 a,b,c = st.columns(3)
-                captype = a.selectbox('Tipo de Capsule', types, index=types.index(cfg.get('capsule_type', TYPES[0])), key=key+'type')
+                captype = a.selectbox('Tipo de Capsule', types, index=types.index(cfg.get('capsule_type', TYPES[0])), format_func=sl.fmt(sl.TYPES), key=key+'type')
                 gap = b.number_input('Lacuna máxima (s)', min_value=1.0, max_value=3600.0, value=float(cfg.get('max_gap_seconds', 120)), key=key+'gap')
                 merge = c.number_input('Unir intervalos próximos (s)', min_value=0.0, max_value=3600.0, value=float(cfg.get('merge_gap_seconds', 0)), key=key+'merge')
                 confirm = st.checkbox('Confirmo a atualização da definição existente', key=key+'confirm') if editing else True
@@ -95,7 +96,7 @@ def render():
         elif tab == 'Executar estudo':
             if not active:
                 st.info('Cadastre um estudo antes de executar.'); return
-            sid = st.selectbox('Estudo cadastrado', list(active), key=prefix+'execute')
+            sid = st.selectbox('Estudo cadastrado', list(active), format_func=sl.fmt(sl.named(d['studies'],'study_id')), key=prefix+'execute')
             study = active[sid]
             st.write(study['name'])
             st.text(study.get('description') or '')
@@ -120,14 +121,17 @@ def render():
                 runs = list_runs(c)
             if runs.empty:
                 st.info('Nenhuma execução registrada.'); return
+            study_labels = sl.named(d['studies'],'study_id')
             ids = sorted(runs.study_id.dropna().unique().tolist())
-            selected = st.selectbox('Filtrar por estudo', [None]+ids, format_func=lambda x: 'Todos os estudos' if x is None else x, key=prefix+'filter')
+            selected = st.selectbox('Filtrar por estudo', [None]+ids, format_func=lambda x: 'Todos os estudos' if x is None else study_labels.get(x,x), key=prefix+'filter')
             if selected is not None:
                 runs = runs[runs.study_id == selected]
-            st.dataframe(runs, width='stretch')
-            chosen = st.selectbox('Execução para inspecionar', runs.run_id.tolist(), key=prefix+'inspect')
+            st.dataframe(runs.assign(execucao=runs.run_id.map(sl.executions(runs,d['studies']))), width='stretch')
+            chosen = st.selectbox('Execução para inspecionar', runs.run_id.tolist(), format_func=sl.fmt(sl.executions(runs,d['studies'])), key=prefix+'inspect')
             with database(True) as c:
                 caps = capsules_for_run(c, chosen)
+            selected_run = runs.loc[runs.run_id == chosen].iloc[0]
+            st.caption(f"Período analisado: {sl.date(selected_run.get('source_start'))} — {sl.date(selected_run.get('source_end'))}")
             st.write(f'Capsules geradas: **{len(caps)}**')
             if not caps.empty:
                 st.dataframe(caps, width='stretch')

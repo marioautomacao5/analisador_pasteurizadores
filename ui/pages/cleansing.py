@@ -1,3 +1,4 @@
+from ui import selection_labels as sl
 import streamlit as st
 import pandas as pd
 import plotly.graph_objects as go
@@ -17,11 +18,12 @@ def render():
     st.caption('Dados brutos preservados. A prévia e a persistência abrangem apenas as amostras consultadas.')
     try:
         source = st.session_state['equipment_selector']
-        tags = [x['tag_name'] for x in cached_catalog(source)]
+        tag_rows = cached_catalog(source)
+        tags = [x['tag_name'] for x in tag_rows]
         if not tags:
             st.info('Catálogo vazio.'); return
         with st.form('cleansing_query', enter_to_submit=False):
-            signal = st.selectbox('Sinal', tags)
+            signal = st.selectbox('Sinal', tags, format_func=sl.fmt(sl.signals(tag_rows)))
             start, end = period('cleansing')
             method = st.selectbox('Tratamento', [METHOD, 'Mediana móvel', 'Média móvel', 'Interpolação linear', 'Hampel (remoção de outliers)'])
             cap = st.number_input('Limite de amostras', 1000, 100000, 50000, step=1000)

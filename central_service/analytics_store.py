@@ -52,10 +52,14 @@ def equipment_connection(source):
                 logging.warning('Analytics %s wait=%.3fs execution=%.3fs', source, waited, elapsed)
 
 def fetch_batch(raw, source):
-    raw.execute('CREATE TABLE IF NOT EXISTS analytics_processed(event_key VARCHAR PRIMARY KEY)')
-    return raw.execute('''SELECT e.event_key,e.start_lsn,e.seqval,e.operation,e.received_at,e.payload
-        FROM cdc_events e ANTI JOIN analytics_processed p ON e.event_key=p.event_key
-        WHERE e.source_id=? AND e.operation IN (2,4) ORDER BY e.received_at,e.event_key LIMIT ?''', [source,BATCH]).fetchall()
+    keys=[r[0] for r in raw.execute("SELECT event_key FROM analytics_pending WHERE source_id=? ORDER BY received_at,event_key LIMIT ?",[source,BATCH]).fetchall()]
+    if not keys: return []
+    rows=[]
+    for i in range(0,len(keys),500):
+        chunk=keys[i:i+500]
+        rows.extend(raw.execute("SELECT event_key,start_lsn,seqval,operation,received_at,payload FROM cdc_events WHERE event_key IN ("+",".join("?" for _ in chunk)+")",chunk).fetchall())
+    if len(rows)!=len(keys): raise RuntimeError("Fila pendente contém eventos RAW ausentes")
+    return sorted(rows,key=lambda r:(r[4],r[0]))
 
 def materialize_batch(source, rows):
     if not rows: return
@@ -138,7 +142,14 @@ def mark_batch(raw, rows):
     # Mark only after the analytical transaction commits; replay is idempotent.
     import pandas as pd
     raw.register('processed_batch',pd.DataFrame({'event_key':[r[0] for r in rows]}))
-    try: raw.execute('INSERT INTO analytics_processed SELECT event_key FROM processed_batch ON CONFLICT DO NOTHING')
+    try:
+        raw.execute('BEGIN')
+        try:
+            raw.execute('INSERT INTO analytics_processed SELECT event_key FROM processed_batch ON CONFLICT DO NOTHING')
+            raw.execute('DELETE FROM analytics_pending WHERE event_key IN (SELECT event_key FROM processed_batch)')
+            raw.execute('COMMIT')
+        except Exception:
+            raw.execute('ROLLBACK'); raise
     finally: raw.unregister('processed_batch')
     return len(rows)
 
@@ -155,10 +166,10 @@ class Processor:
                 try:
                     source=s['source_id']
                     started=perf_counter()
-                    rows=self.manager.call(lambda c:fetch_batch(c,source))
+                    rows=self.manager.call(lambda c:fetch_batch(c,source),name="analytics.fetch."+source)
                     if rows:
                         materialize_batch(source,rows)
-                        count+=self.manager.call(lambda c:mark_batch(c,rows))
+                        count+=self.manager.call(lambda c:mark_batch(c,rows),name="analytics.mark."+source)
                         logging.info('Analytics %s rows=%d elapsed=%.3fs',source,len(rows),perf_counter()-started)
                 except Exception: logging.exception('Processamento %s',s['source_id'])
             self.stop.wait(0.2 if count else 5)

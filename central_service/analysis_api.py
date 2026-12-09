@@ -59,11 +59,10 @@ def invoke(source:str,operation:str,body:dict,request:Request):
 def processing_status(request:Request):
     from central_service import config
     def work(raw):
-        raw.execute('CREATE TABLE IF NOT EXISTS analytics_processed(event_key VARCHAR PRIMARY KEY)')
-        return raw.execute("""SELECT e.source_id,count(*),count(p.event_key)
-            FROM cdc_events e LEFT JOIN analytics_processed p USING(event_key)
-            WHERE e.operation IN (2,4) GROUP BY e.source_id""").fetchall()
-    counts={sid:(eligible,done) for sid,eligible,done in request.app.state.manager.call(work)}
+        totals=raw.execute("SELECT source_id,count(*) FROM cdc_events WHERE operation IN (2,4) GROUP BY source_id").fetchall()
+        pending=dict(raw.execute("SELECT source_id,count(*) FROM analytics_pending GROUP BY source_id").fetchall())
+        return [(sid,n,n-pending.get(sid,0)) for sid,n in totals]
+    counts={sid:(eligible,done) for sid,eligible,done in request.app.state.manager.call(work,name="analytics.status")}
     result=[]
     for s in config.SOURCES:
         sid=s['source_id']

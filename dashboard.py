@@ -1,3 +1,4 @@
+from ui import selection_labels as sl
 from ui.layout import setup, navigation
 from ui.pages import home, signals, cleansing, conditions, formulas, cycles, golden_batch, operations, organizer
 from ui.pages import value_search, batch_detection, alignment, calculus, multi_tools, storage_management
@@ -10,7 +11,7 @@ try:
 except Exception as exc:
     st.error(f'Serviço central indisponível: {exc}')
     st.stop()
-equipment=st.sidebar.selectbox('Equipamento',equipment_ids,key='equipment_selector')
+equipment=st.sidebar.selectbox('Equipamento',equipment_ids,key='equipment_selector',format_func=sl.fmt(sl.EQUIPMENT))
 if st.session_state.get('_last_equipment') != equipment:
     for key in list(st.session_state):
         if key != 'equipment_selector': del st.session_state[key]

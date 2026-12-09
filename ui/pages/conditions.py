@@ -1,3 +1,4 @@
+from ui import selection_labels as sl
 import json
 import streamlit as st
 
@@ -167,10 +168,8 @@ def render():
 
         with database(True) as c:
 
-            tags = [
-                x["tag_name"]
-                for x in catalog(c, True)
-            ]
+            tag_rows = catalog(c, True)
+            tags = [x["tag_name"] for x in tag_rows]
 
             defs = definitions(c)
 
@@ -244,6 +243,7 @@ def render():
                 sig = x.selectbox(
                     f"Sinal {i + 1}",
                     tags,
+                    format_func=sl.fmt(sl.signals(tag_rows)),
                     key=f"cond_sig_{i}"
                 )
 
@@ -576,6 +576,7 @@ def render():
                     x["condition_id"]
                     for x in registered
                 ],
+                format_func=sl.fmt(sl.named(registered, "condition_id")),
                 key="condition_eval_selected"
             )
 

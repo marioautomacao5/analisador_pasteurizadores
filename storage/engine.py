@@ -9,7 +9,7 @@ from central_service.analytics_store import source_path
 def env(k,d): return os.getenv('CENTRAL_'+k,str(d))
 ROOT=(config.ROOT/env('ARCHIVE_PATH','data/archive')).resolve()
 BATCH=max(1,min(10000,int(env('ARCHIVE_BATCH_SIZE',1000))))
-AUTO=env('ENABLE_ARCHIVING','false').lower()=='true'
+AUTO=False  # RC2 core: historical archive scans suspended pending bounded implementation
 PURGE=False  # RC1.1: intentionally disabled during homologation
 BACKUP=env('BACKUP_PATH','')
 def lit(x): return "'"+str(x).replace("'","''")+"'"
@@ -44,6 +44,7 @@ def archive(manager,kind,source,benchmark=False):
     from central_service.analytics_store import equipment_connection
     if kind not in ('raw','analytics') or source not in {s['source_id'] for s in config.SOURCES}:
         raise ValueError('Seleção inválida')
+    if kind=="raw": raise RuntimeError("Arquivamento RAW suspenso nesta versão RC2 core")
     with _archive_lock:
         guard()
         import pyarrow  # lossless snapshot transfer
@@ -168,6 +169,9 @@ def restore_raw(c,key):
     c.execute('BEGIN')
     try:
         c.execute('INSERT INTO cdc_events BY NAME SELECT * FROM read_parquet('+lit(p)+') ON CONFLICT DO NOTHING')
+        from central_service.database.pending import enqueue
+        restored=c.execute("SELECT event_key,source_id,received_at FROM read_parquet("+lit(p)+") WHERE operation IN (2,4)").fetchall()
+        enqueue(c,restored)
         c.execute('CREATE TEMP TABLE restored_check AS SELECT e.* FROM cdc_events e SEMI JOIN read_parquet('+lit(p)+') a USING(event_key)')
         if verify(c,p,'restored_check')!=n: raise RuntimeError('Recuperação divergente')
         c.execute('DROP TABLE restored_check')

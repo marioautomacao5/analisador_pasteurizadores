@@ -1,0 +1,1 @@
+Substituir os dois arquivos na raiz do projeto. Backup antes. Consultas sequenciais por sinal, máximo 10 sinais. CSV longo com coluna signal. Sem mudanças no backend. Validação sintática apenas; testar na instalação.

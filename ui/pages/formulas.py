@@ -1,3 +1,4 @@
+from ui import selection_labels as sl
 import json
 import streamlit as st
 import plotly.express as px
@@ -21,8 +22,8 @@ def render():
         with st.expander("Construtor de fórmula",True):
             a,b,c=st.columns(3); fid=a.text_input("ID",placeholder="FORM_DELTA_TT07_TT06"); name=b.text_input("Nome",placeholder="Diferença térmica"); unit=c.text_input("Unidade",placeholder="°C")
             op_label=st.selectbox("Operação",list(OPS))
-            x,y=st.columns(2); left_type=x.selectbox("Operando esquerdo",["Sinal","Constante"]); left_signal=x.selectbox("Sinal esquerdo",tags) if left_type=="Sinal" else None; left_value=x.number_input("Constante esquerda",value=0.0) if left_type=="Constante" else None
-            right_type=y.selectbox("Operando direito",["Sinal","Constante"]); right_signal=y.selectbox("Sinal direito",tags) if right_type=="Sinal" else None; right_value=y.number_input("Constante direita",value=0.0) if right_type=="Constante" else None
+            x,y=st.columns(2); left_type=x.selectbox("Operando esquerdo",["Sinal","Constante"]); left_signal=x.selectbox("Sinal esquerdo",tags,format_func=sl.fmt(sl.signals(tag_rows))) if left_type=="Sinal" else None; left_value=x.number_input("Constante esquerda",value=0.0) if left_type=="Constante" else None
+            right_type=y.selectbox("Operando direito",["Sinal","Constante"]); right_signal=y.selectbox("Sinal direito",tags,format_func=sl.fmt(sl.signals(tag_rows))) if right_type=="Sinal" else None; right_value=y.number_input("Constante direita",value=0.0) if right_type=="Constante" else None
             decimals=st.number_input("Casas decimais (para arredondamento)",0,10,2)
             submitted=st.button("Salvar fórmula",type="primary",key="save_formula_visual")
             if submitted:
@@ -54,7 +55,7 @@ def render():
         if defs["formulas"]:
             st.subheader("Fórmulas salvas")
             st.dataframe([{k:v for k,v in f.items() if k!="expression"} for f in defs["formulas"]],width="stretch")
-            selected=st.selectbox("Fórmula para avaliar",[x["formula_id"] for x in defs["formulas"]]); start,end=period("formula_eval")
+            selected=st.selectbox("Fórmula para avaliar",[x["formula_id"] for x in defs["formulas"]],format_func=sl.fmt(sl.named(defs["formulas"],"formula_id"))); start,end=period("formula_eval")
             x,y=st.columns(2)
             if x.button("Avaliar fórmula"):
                 with database(True) as conn: result=eval_formula(conn,selected,start,end)
@@ -69,7 +70,7 @@ def render():
         with st.expander("Cadastrar indicador"):
             if defs["formulas"]:
                 a,b,c=st.columns(3); iid=a.text_input("ID do indicador"); iname=b.text_input("Nome do indicador"); iunit=c.text_input("Unidade do indicador")
-                fid=st.selectbox("Fórmula associada",[x["formula_id"] for x in defs["formulas"]]); agg=st.selectbox("Agregação",["mean","sum","min","max","count","first","last","std","duration"])
+                fid=st.selectbox("Fórmula associada",[x["formula_id"] for x in defs["formulas"]],format_func=sl.fmt(sl.named(defs["formulas"],"formula_id"))); agg=st.selectbox("Agregação",["mean","sum","min","max","count","first","last","std","duration"],format_func=sl.fmt(sl.AGG))
                 if st.button("Salvar indicador"):
                     try:
                         with database(False) as conn: put_indicator(conn,iid.strip(),iname.strip(),fid,agg,unit=iunit or None)

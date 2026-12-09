@@ -1,3 +1,4 @@
+from ui import selection_labels as sl
 import streamlit as st
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
@@ -33,7 +34,7 @@ def render():
         if not names:
             return
         with st.form('signals_query_form', clear_on_submit=False, enter_to_submit=False):
-            selected = st.multiselect('Sinais para tendência', names, default=names[:1], max_selections=10)
+            selected = st.multiselect('Sinais para tendência', names, default=names[:1], max_selections=10, format_func=sl.fmt(sl.signals(tags)))
             start, end = period('signals')
             limit = st.number_input('Limite de amostras por sinal', min_value=1000, max_value=100000, value=50000, step=1000)
             consultar = st.form_submit_button('Consultar tendência', type='primary')

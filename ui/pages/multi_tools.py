@@ -1,3 +1,4 @@
+from ui import selection_labels as sl
 import streamlit as st
 import pandas as pd
 import plotly.express as px
@@ -12,28 +13,12 @@ def render():
     try:
         a,b,c=st.tabs(['Séries persistidas','Catálogo e valores brutos','Comparação entre equipamentos'])
         with a:
-            kind=st.selectbox('Origem do sinal derivado',['formula','calculus','cleansing'])
+            kind=st.selectbox('Origem do sinal derivado',['formula','calculus','cleansing'],format_func=sl.fmt({'formula':'Fórmula','calculus':'Cálculo discreto','cleansing':'Tratamento de sinal'}))
             runs={'formula':r.list_derived_runs,'calculus':r.list_calculus_runs,'cleansing':r.list_cleansed_runs}[kind](source)
             if runs.empty: st.info('Nenhuma série salva deste tipo.')
             else:
                 st.dataframe(runs)
-                labels = {}
-
-                for _, row in runs.iterrows():
-
-                    run_id = row["run_id"]
-
-                    if kind == "formula":
-                        formula_id = row.get("formula_id")
-
-                        labels[run_id] = (
-                            str(formula_id)
-                            if pd.notna(formula_id)
-                            else str(run_id)
-                        )
-                    else:
-                        labels[run_id] = str(run_id)
-
+                labels = sl.derived(runs)
                 rid = st.selectbox(
                     "Execução",
                     runs["run_id"].tolist(),
@@ -70,7 +55,7 @@ def render():
             tags=r.catalog(source)
             if tags:
                 st.dataframe(tags)
-                tag=st.selectbox('Tag', [x['tag_name'] for x in tags]); meta=next(x for x in tags if x['tag_name']==tag)
+                tag=st.selectbox('Tag', [x['tag_name'] for x in tags],format_func=sl.fmt(sl.signals(tags))); meta=next(x for x in tags if x['tag_name']==tag)
                 with st.form('metadata_'+tag):
                     desc=st.text_input('Descrição',meta.get('description') or '')
                     unit=st.text_input('Unidade',meta.get('unit') or '')
@@ -84,11 +69,11 @@ def render():
                     st.download_button('Exportar valores',df.to_csv(index=False),'valores.csv')
         with c:
             ids=[x['source_id'] for x in r.sources()]
-            selected=st.multiselect('Equipamentos',ids,default=[source])
+            selected=st.multiselect('Equipamentos',ids,default=[source],format_func=sl.fmt(sl.EQUIPMENT))
             pairs={}
             for sid in selected:
                 tags=r.catalog(sid,True)
-                if tags: pairs[sid]=st.selectbox('Sinal '+sid,[x['tag_name'] for x in tags],key='compare_'+sid)
+                if tags: pairs[sid]=st.selectbox('Sinal '+sid,[x['tag_name'] for x in tags],key='compare_'+sid,format_func=sl.fmt(sl.signals(tags)))
             start,end=period('compare')
             st.caption('Confirme equivalência física e unidades antes de comparar sinais.')
             if st.button('Comparar tendências') and pairs:
