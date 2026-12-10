@@ -121,12 +121,84 @@ def action(sid:str,body:Action,request:Request):
                     s['capture_instance']=new
                     return {'active':new,'boundary':last.hex()}
                 if body.action=='retire':
-                    if not old.startswith('ia_'): raise ValueError('Instância ativa não criada por esta atualização')
-                    m=request.app.state.manager
-                    active=m.checkpoint(sid,old); previous=m.checkpoint(sid,new)
-                    if active is None or previous is None or active<=previous: raise ValueError('Nova captura ainda não avançou')
-                    cur.execute('EXEC sys.sp_cdc_disable_table @source_schema=?,@source_name=?,@capture_instance=?','dbo',TABLES[sid],new)
-                    return {'retired':new}
+                    # Validate active and inactive capture instances.
+                    if new == old:
+                        raise ValueError('Não é permitido remover a instância ativa')
+
+                    if old not in inv['instances']:
+                        raise ValueError('Instância ativa inexistente')
+
+                    if not re.fullmatch(r'[A-Za-z0-9_]+', old):
+                        raise ValueError('Nome da instância ativa inválido')
+
+                    if inv['instances'][new]['net']:
+                        raise ValueError('Net changes requer revisão manual')
+
+                    m = request.app.state.manager
+
+                    active = m.checkpoint(sid, old)
+                    previous = m.checkpoint(sid, new)
+
+                    if active is None or previous is None:
+                        raise ValueError('Checkpoints insuficientes para remoção')
+
+                    active = bytes(active)
+                    previous = bytes(previous)
+
+                    if active <= previous:
+                        raise ValueError('Captura ativa ainda não avançou')
+
+                    # Validate active CDC window using acquisition credentials.
+                    with connect(s) as reader:
+                        r = reader.cursor()
+
+                        lo, hi = r.execute(
+                            'SELECT sys.fn_cdc_get_min_lsn(?), '
+                            'sys.fn_cdc_get_max_lsn()',
+                            old
+                        ).fetchone()
+
+                        if lo is None or hi is None:
+                            raise ValueError('Limites CDC indisponíveis')
+
+                        lo = bytes(lo)
+                        hi = bytes(hi)
+
+                        if not any(lo) or not lo <= active <= hi:
+                            raise ValueError(
+                                'Checkpoint ativo fora da janela CDC'
+                            )
+
+                        r.execute(
+                            f"SELECT TOP 0 * FROM "
+                            f"cdc.fn_cdc_get_all_changes_{old}"
+                            f"(?,?,'all')",
+                            active,
+                            active
+                        )
+
+                    logging.info(
+                        'CDC retire validated: source=%s active=%s '
+                        'candidate=%s active_lsn=%s previous_lsn=%s',
+                        sid, old, new,
+                        active.hex(), previous.hex()
+                    )
+
+                    cur.execute(
+                        'EXEC sys.sp_cdc_disable_table '
+                        '@source_schema=?,'
+                        '@source_name=?,'
+                        '@capture_instance=?',
+                        'dbo', TABLES[sid], new
+                    )
+
+                    logging.info(
+                        'CDC instance retired: source=%s instance=%s',
+                        sid, new
+                    )
+
+                    return {'retired': new}
+
                 raise ValueError('Operação desconhecida')
     except ValueError as e: raise HTTPException(409,str(e))
     except Exception: raise HTTPException(409,'Operação falhou; revisar inventário e checkpoints antes de repetir')
