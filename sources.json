@@ -2,7 +2,7 @@
   {
     "source_id": "PET",
     "database": "BD_Instrumentos_PZ_PET",
-    "capture_instance": "dbo_PZ_PET",
+    "capture_instance": "ia_PET_7d57c2bfe3",
     "enabled": true
   },
   {

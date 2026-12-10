@@ -210,7 +210,7 @@ def navigation():
         "Operar e organizar": [
             "Deviation Search",
             "Organizer",
-            "Armazenamento"
+            "Armazenamento", "Gerenciamento de aquisição"
         ]
     }
 

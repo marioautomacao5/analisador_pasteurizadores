@@ -6,9 +6,11 @@ class Workers:
         self.manager=manager
         self.stop=threading.Event()
         self.threads=[]
+        self.locks={s["source_id"]:threading.Lock() for s in config.SOURCES}
     def run(self,source):
         while not self.stop.is_set():
-            try: acquire(self.manager,source,config.BATCH,self.stop)
+            try:
+                with self.locks[source["source_id"]]: acquire(self.manager,source,config.BATCH,self.stop)
             except Exception: logging.exception("CDC %s",source["source_id"])
             self.stop.wait(config.POLL)
     def start(self):

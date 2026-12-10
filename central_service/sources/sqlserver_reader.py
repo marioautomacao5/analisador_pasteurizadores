@@ -1,5 +1,6 @@
 import os,re
 import pyodbc
+pyodbc.pooling=False
 from contextlib import contextmanager
 
 def quote(v): return "{"+v.replace("}","}}")+"}"
@@ -37,4 +38,4 @@ def acquire(manager,source,batch,stop):
             if not rows:
                 manager.save(s,k,hi)
                 return
-            manager.ingest(s,k,[dict(zip(names,r)) for r in rows])
+            manager.ingest(s,k,[{n:v for n,v in zip(names,r) if "_quality" not in n.lower()} for r in rows])
