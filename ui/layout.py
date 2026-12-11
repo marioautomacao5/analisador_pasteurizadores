@@ -3,7 +3,7 @@ import streamlit as st
 
 def setup():
     st.set_page_config(
-        page_title="Pasteurização Analytics",
+        page_title="Industrial Analytics",
         page_icon="♨️",
         layout="wide",
         initial_sidebar_state="expanded"
@@ -185,8 +185,8 @@ def setup():
     """, unsafe_allow_html=True)
 
 def navigation():
-    st.sidebar.title("PASTEURIZAÇÃO")
-    st.sidebar.caption("Analytics • PET • Process Intelligence")
+    st.sidebar.title("INDUSTRIAL ANALYTICS")
+    st.sidebar.caption("Process Intelligence")
 
     groups = {
         "Explorar e preparar": [

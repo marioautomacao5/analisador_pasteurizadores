@@ -12,12 +12,12 @@ TTL=300
 LOCK=threading.RLock()
 OPERATIONS=threading.Lock()
 SESSIONS={}
-TABLES={'PET':'PZ_PET','SIG01':'PZ_SIG_01','SIG02':'PZ_SIG_02','SIG03':'PZ_SIG_03'}
+
 
 def eligible(name): return '_quality' not in name.lower()
 def source(sid):
     for s in config.SOURCES:
-        if s['source_id']==sid and sid in TABLES: return s
+        if s['source_id']==sid: return s
     raise HTTPException(404,'Equipamento desconhecido')
 
 def expire(token):
@@ -31,17 +31,17 @@ def touch(token, user, password, sid):
 
 @contextmanager
 def admin(s,user,password):
-    fields={'DRIVER':os.getenv('SQL_DRIVER','ODBC Driver 18 for SQL Server'),'SERVER':os.environ['SQL_SERVER'],'DATABASE':s['database'],'UID':user,'PWD':password,'Encrypt':'yes','TrustServerCertificate':os.getenv('SCHEMA_TRUST_SERVER_CERTIFICATE','no')}
+    fields={'DRIVER':os.getenv('SQL_DRIVER','ODBC Driver 18 for SQL Server'),'SERVER':os.environ[s.get('server_env','SQL_SERVER')],'DATABASE':s['database'],'UID':user,'PWD':password,'Encrypt':'yes','TrustServerCertificate':os.getenv('SCHEMA_TRUST_SERVER_CERTIFICATE','no')}
     c=pyodbc.connect(';'.join(k+'='+quote(v) for k,v in fields.items()),autocommit=True,timeout=10)
     c.timeout=60
     try: yield c
     finally: c.close()
 
 def inventory(c,s):
-    table=TABLES[s['source_id']]; cur=c.cursor()
-    cols=[dict(name=r[0],type=r[1],eligible=eligible(r[0])) for r in cur.execute('SELECT c.name,t.name FROM sys.columns c JOIN sys.types t ON c.user_type_id=t.user_type_id WHERE c.object_id=OBJECT_ID(?) ORDER BY c.column_id','dbo.'+table)]
+    table=s['table']; cur=c.cursor()
+    cols=[dict(name=r[0],type=r[1],eligible=eligible(r[0])) for r in cur.execute('SELECT c.name,t.name FROM sys.columns c JOIN sys.types t ON c.user_type_id=t.user_type_id WHERE c.object_id=OBJECT_ID(?) ORDER BY c.column_id',s['schema']+'.'+table)]
     instances={}
-    for r in cur.execute('SELECT capture_instance,role_name,supports_net_changes FROM cdc.change_tables WHERE source_object_id=OBJECT_ID(?)','dbo.'+table): instances[r[0]]={'role':r[1],'net':bool(r[2])}
+    for r in cur.execute('SELECT capture_instance,role_name,supports_net_changes FROM cdc.change_tables WHERE source_object_id=OBJECT_ID(?)',s['schema']+'.'+table): instances[r[0]]={'role':r[1],'net':bool(r[2])}
     for k,v in instances.items():
         v['columns']=[r[0] for r in c.cursor().execute('SELECT cc.column_name FROM cdc.captured_columns cc JOIN cdc.change_tables ct ON cc.object_id=ct.object_id WHERE ct.capture_instance=? ORDER BY cc.column_ordinal',k)]
     if not cols or s['capture_instance'] not in instances: raise RuntimeError('Inventário incompleto; verificar permissões CDC')
@@ -98,9 +98,9 @@ def action(sid:str,body:Action,request:Request):
                     if len(inv['instances'])!=1: raise ValueError('Já existem duas instâncias; revisar antes de prosseguir')
                     if set(desired)==set(inv['instances'][old]['columns']): raise ValueError('Nenhuma alteração necessária')
                     if inv['instances'][old]['net']: raise ValueError('Net changes requer revisão manual')
-                    if not any(x.lower()=='e3timestamp' for x in desired): raise ValueError('Timestamp obrigatório ausente')
+                    if not any(x.lower()==s['timestamp_column'].lower() for x in desired): raise ValueError('Timestamp obrigatório ausente')
                     new='ia_'+sid+'_'+secrets.token_hex(5)
-                    cur.execute('EXEC sys.sp_cdc_enable_table @source_schema=?,@source_name=?,@capture_instance=?,@role_name=?,@supports_net_changes=0,@captured_column_list=?','dbo',TABLES[sid],new,inv['instances'][old]['role'],','.join('['+x.replace(']',']]')+']' for x in desired))
+                    cur.execute('EXEC sys.sp_cdc_enable_table @source_schema=?,@source_name=?,@capture_instance=?,@role_name=?,@supports_net_changes=0,@captured_column_list=?',s['schema'],s['table'],new,inv['instances'][old]['role'],','.join('['+x.replace(']',']]')+']' for x in desired))
                     return {'candidate':new}
                 new=body.candidate
                 if not re.fullmatch(r'[A-Za-z0-9_]+',new) or new not in inv['instances'] or new==old: raise ValueError('Instância candidata inválida')
@@ -117,7 +117,8 @@ def action(sid:str,body:Action,request:Request):
                     m.save(sid,new,last)
                     # Persist before publishing to worker. Old instance remains intact.
                     path=config.ROOT/'sources.json'; tmp=path.with_suffix('.schema.tmp')
-                    tmp.write_text(json.dumps([dict(x,capture_instance=new) if x is s else x for x in config.SOURCES],indent=2),encoding='utf-8'); os.replace(tmp,path)
+                    from central_service.registry import update_capture
+                    update_capture(path,sid,new)
                     s['capture_instance']=new
                     return {'active':new,'boundary':last.hex()}
                 if body.action=='retire':
@@ -189,7 +190,7 @@ def action(sid:str,body:Action,request:Request):
                         '@source_schema=?,'
                         '@source_name=?,'
                         '@capture_instance=?',
-                        'dbo', TABLES[sid], new
+                        s['schema'], s['table'], new
                     )
 
                     logging.info(

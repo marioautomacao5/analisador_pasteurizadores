@@ -8,6 +8,8 @@ from central_service.analysis_api import router
 from storage.api import router as storage_router
 from storage.engine import Scheduler
 from central_service.schema_admin import router as schema_router
+from central_service import historical
+from central_service.registry_api import router as registry_router
 @asynccontextmanager
 async def lifespan(app):
     m=Manager(config.PATH)
@@ -19,16 +21,20 @@ async def lifespan(app):
     try:
         processor.start()
         storage.start()
+        historical.open_queue(m)
         if config.ENABLED: w.start()
         yield
     finally:
+        historical.close()
         storage.close()
         w.close()
         processor.close()
         m.close()
-app=FastAPI(title="Pasteurização Central",lifespan=lifespan)
+app=FastAPI(title="Industrial Analytics Central",lifespan=lifespan)
 app.include_router(router)
 app.include_router(schema_router)
+app.include_router(historical.router)
+app.include_router(registry_router)
 app.include_router(storage_router)
 @app.get("/health")
 def health():

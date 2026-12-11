@@ -1,0 +1,66 @@
+# Industrial Analytics — checkpoint de engenharia
+**11/12/2026 | 1.0 RC1 | Uso interno OT | Candidato, não release definitivo**
+
+## 1. Objetivo e limites
+Plataforma de análise industrial inspirada no SEEQ, inicialmente para pasteurizadores PET e SIG01–03. Objetivos: redução de perdas no puxe/empurre, otimização de CIP e esterilização, rastreabilidade de estados, comparação de ciclos e indicadores. Operação somente na rede física de automação, em estações autorizadas. Não comandar CLPs, alterar receitas ou substituir validação da qualidade. Acesso físico não equivale a autenticação. Não publicar na internet, rede IT, VPN ou interfaces não autorizadas.
+
+## 2. Arquitetura e ambiente
+Elipse E3 → SQL Server 2022 Standard → CDC → coletor Python → DuckDB RAW → Processor → DuckDB analítico por equipamento → FastAPI central → Streamlit → navegador OT. Backfill lê tabelas originais SQL e publica em lotes na camada analítica após validação temporal; Parquet serve staging e arquivo. Interface não abre DuckDB diretamente. API local 127.0.0.1:8765; interface 8501. Windows, PowerShell, ambiente .venv-1, raiz analisador_pasteurizadores. Ambiente anteriormente relatado: Python 3.15.2, DuckDB 1.5.6, pyodbc 5.5.0; confirmar versões instaladas antes de fixar dependências. Host de automação relatado com 15,7 GB RAM; confirmar host de implantação e recursos efetivos.
+
+## 3. Fontes e aquisição
+| Fonte | Banco | Tabela dbo | Instância CDC ativa registrada |
+|---|---|---|---|
+| PET | BD_Instrumentos_PZ_PET | PZ_PET | ia_PET_7d57c2bfe3 |
+| SIG01 | BD_Instrumentos_PZ_SIG_01 | PZ_SIG_01 | ia_SIG01_be85cba089 |
+| SIG02 | BD_Instrumentos_PZ_SIG_02 | PZ_SIG_02 | ia_SIG02_eaf9569e5e |
+| SIG03 | BD_Instrumentos_PZ_SIG_03 | PZ_SIG_03 | ia_SIG03_bf6655ab89 |
+
+Timestamp E3TimeStamp. Captura exclui qualquer coluna contendo _Quality, sem alterar tabelas E3. Inventário registrado: PET 102, SIG01 145, SIG02/03 108 colunas elegíveis (contagens não necessariamente equivalentes a sinais analíticos). Reader usr_python_pet; administração CDC por usr_admin_cdc com db_owner nos quatro bancos, não sysadmin. Sessão administrativa temporária de 300 s prevista; confirmar comportamento efetivo. Credenciais não devem integrar Git. Certificado SQL confiável ainda é pendência; exceção TrustServerCertificate temporária deve ser removida após provisionamento. Retenção CDC relatada de sete dias: confirmar por banco. Mudanças de esquema via segunda instância, drenagem e validação de LSN; preservar checkpoints antigos. Não desabilitar captura ativa para implantar a interface.
+
+## 4. Componentes e contratos
+- central_service/config.py e registry.py: configuração, fontes e expansão; sources.json registra equipamentos; reinício controlado para alterações que exigem novos workers.
+- sources/sqlserver_reader.py: leitura incremental LSN, lotes e operações CDC; INSERT e UPDATE AFTER alimentam análise, DELETE preservado no RAW, não equivale a exclusão histórica analítica.
+- database/manager.py: fila prioritária, conexão RAW única; prioridade não interrompe SQL já em execução. cdc_events com event_key, LSN, seqval, operação, payload e received_at; acquisition_checkpoint; analytics_pending e analytics_processed.
+- analytics_store.py: materialização por equipamento, catálogo e deduplicação por evento e identidade CDC legada. Acesso pontual por event_key substituiu IN de payloads; não reconstruir banco.
+- historical.py: fila JSON persistente, staging Parquet, publicação transacional por lote; janela anterior à fronteira RAW, comparação por timestamp e valores; divergências não sobrescritas.
+- storage/engine.py: manifesto, chaves, checksum, arquivo RAW por received_at e analítico por sample_timestamp; arquivamento e expurgo automáticos não liberados. Datas de pasta RAW não comprovam cobertura temporal do processo.
+- analysis_api.py, services/remote.py, wire.py: API de operações permitidas, transporte JSON tipado; sem SQL arbitrário no cliente. API geral ainda sem autenticação robusta.
+- derived_catalog.py: projeção de sinais persistidos por UUID; ambiguidades de timestamp geram NULL; RC1 prepara somente derivados solicitados nas tendências. Não alterar sem regressão de linhagem.
+- ui/pages/signals.py e trend_query.py: consulta multissinal RC1, redução temporal com extremos. Estatísticas e CSV do explorador referem-se aos pontos retornados, não necessariamente ao conjunto integral. Cálculos legados mantidos, mas seus limites também devem ser auditados.
+
+## 5. Ferramentas e fluxo de estudos
+Explorador → Signal Cleansing → Formula/Calculus → Value Search/Conditions → Batch Detection/Capsules → alinhamento → Golden Batch/Deviation Search → Organizer. Catálogo, unidades, sinais derivados persistidos e linhagem apoiam reutilização. Integração trapezoidal e derivadas discretas, reset por lacuna/condição; validar unidade de vazão antes de integrar. Estudos de puxe: CT, FT01, STEP_NO_UHT, níveis e válvulas de destino; confirmar recuperação versus descarte, Brix e qualidade. SIG01: Q1 1700 L, Q2 850 L relatados para receitas estudadas; não generalizar a outras linhas. CIP: duração por etapa, temperatura, vazão, condutividade, consumo e desvios; limites sanitários devem ser aprovados pela qualidade. Não reduzir tempo/temperatura automaticamente.
+
+## 6. Evidências e homologação
+Antes da otimização, recuperação de payloads: PET 24,428 s; SIG01 27,895 s; SIG02 25,204 s; SIG03 17,308 s. Após acesso pontual, três medições sem pendências, total final 2.820.727 elegíveis/processados (indicador de fila, não auditoria de integridade), 542 novos eventos no intervalo. Fronteira histórica ainda 32,298 s e bloqueia fila. Backfill SIG01 20/11/2026 08–09: 3600 inseridos no piloto; reimportação 3600 ignorados, zero conflitos; 07:30–08:30: 1800 inseridos, 1800 ignorados, zero conflitos. Não houve teste de conflito com valores distintos. Guard de RAM bloqueou com 2,79 GB livres e limite 3 GB; redução temporária para 2 GB afeta também storage, reavaliar. Manifesto observado: 556 arquivos RAW não expurgados (PET 142, SIG01 144, SIG02 129, SIG03 141); não prova integridade de todos os arquivos.
+
+Checklist RC1 informado na interface: 15/18 marcados, incluindo instalação, aquisição, checkpoints, fila, consultas multissinal/derivados/24h/7d/30d disponíveis, reimportação, pausa/retomada manual, cálculos, Conditions/Capsules, backup e rollback. Pendentes: importação 24h, operação contínua 24h e inicialização automática. Marcações são declaração de homologação, não logs independentes. Verificar diferença entre relógio da medição e timestamps de origem; não corrigir dados retroativamente sem diagnóstico. Contagens de amostras e eventos não são equivalentes.
+
+## 7. Baseline RC1 e instalação
+Pacote industrial_analytics_1_0_RC1.zip, SHA-256 f69e44c22286c9057071b57dfe3e1be81218ee791d5dea4d9e59125f69791818. Contém analysis_api.py, historical.py, derived_catalog.py, remote.py, trend_query.py, signals.py, install.py, rollback.py, manifesto e instruções. Preserva RAW point lookup já aplicado. Instalador verifica compatibilidade e cria backup de código; rollback não restaura bancos. Compilação estática reportada; testes integrados dependem do ambiente. Não reinstalar se já homologado. Fronteira incremental, retomada automática por recursos, reconciliação de lacunas CDC, autenticação e instalação automática não incluídas.
+
+## 8. Implantação OT controlada
+Escolher host dedicado ou VM aprovada, preferencialmente separado do SQL/E3. Confirmar IP fixo OT, máscara, VLAN, ausência de rotas IT não autorizadas, regras de firewall e política de estações. Manter central em loopback; somente Streamlit deve escutar no IP OT específico, nunca 0.0.0.0 por conveniência. Exemplo (substituir IP e caminho conforme instalação): python -m streamlit run dashboard.py --server.address <IP_OT> --server.port 8501. Confirmar comando central habitual antes de registrar serviço. Firewall de entrada: TCP 8501 apenas IP local OT e lista de estações autorizadas; bloquear 8765 externamente; revisar regras permissivas preexistentes e demais NICs. Não desabilitar firewall, CORS ou XSRF. Testar acesso autorizado e negação a partir de outra rede; validar que API 8765 não responde remotamente. Não habilitar encaminhamento de portas. Preferir HTTPS via proxy interno e autenticação antes de liberar múltiplos usuários; até lá, piloto supervisionado em estações confiáveis, com aceite formal do risco. Ocultar menu administrativo não constitui autorização: bloquear operações administrativas no servidor para usuários comuns antes de acesso compartilhado. Separar identidade de serviço e operador; ACLs NTFS para dados, backups e segredos. Serviço Windows ou tarefa agendada aprovada, conta dedicada sem admin, diretório de trabalho fixo, logs rotativos, reinício com backoff, parada graciosa. Testar reboot e dependências. Não usar credenciais na linha de comando.
+
+## 9. Backup, recuperação e operação
+Backup consistente de RAW, bancos analíticos, checkpoints, registry, estudos, sinais derivados, staging, manifestos e arquivos Parquet. Parar escritores de forma coordenada ou usar procedimento consistente validado; não copiar DuckDB ativo como se fosse snapshot. Preservar configuração e segredos em backup protegido separado. Verificar hashes, espaço, restauração em diretório isolado e leitura dos checkpoints; não reiniciar coleta de cópia restaurada contra produção sem validar LSN. Backup de código Git não é backup de dados. Monitorar CPU, RAM disponível, disco, filas, latência CDC, min/max LSN, erros e progresso histórico. Se checkpoint ficar abaixo do min LSN, interromper fonte e reconciliar lacuna; não avançar checkpoint manualmente. Se importação falhar, preservar staging e logs, não apagar arquivos ou reiniciar indiscriminadamente. Se rollback necessário, parar serviços, restaurar código compatível e verificar migrações; não executar git reset --hard sobre trabalho não salvo.
+
+## 10. Roadmap definitivo (prioridade e critérios)
+| Prioridade | Entrega | Critério de aceite |
+|---|---|---|
+| P0 | Implantação OT e controle de acesso | API local, firewall testado, ações admin protegidas, reboot validado |
+| P0 | Homologação de carga e backup | 24h contínuas, importação 24h, restauração isolada, sem lacuna não explicada |
+| P1 | Fronteira incremental | Inicialização auditada, atualização transacional, invalidação em restore/expurgo/mudança de esquema |
+| P1 | Backfill definitivo | Cobertura temporal, conflitos persistidos, retomada automática com histerese, dedup CDC/arquivo, progresso por lote |
+| P1 | Consultas e qualidade | Estatística exata separada de tendência, exportação integral paginada, transições discretas, teste de sinais derivados |
+| P1 | Administração e segurança | RBAC por equipamento, autenticação corporativa/local aprovada, TLS, auditoria, segredos protegidos, operações administrativas segregadas |
+| P2 | Observabilidade e recuperação | Métricas, alertas, logs rotativos, backup agendado e teste de DR |
+| P2 | Escala e governança | Catálogo central, versionamento de estudos, linhagem, conectores, retenção, particionamento e testes concorrentes |
+
+Metas propostas: 24h até 2 s, 7d até 5 s, 30d até 10 s para tendências limitadas; medir p95 com concorrência definida. RAW fetch e espera checkpoint até 1 s em condições normais. RTO 30 min, RPO 15 min e disponibilidade 99,9% são objetivos a negociar, não garantias. Em 1 Hz, quatro equipamentos geram 126,144 milhões de amostras/ano; 20 equipamentos × 150 sinais × 8 bytes ≈ 757 GB/ano de valores sem compressão, excluindo RAW, metadados e backups. Medir bytes reais por amostra, crescimento, concorrência e impacto no SQL antes de expandir. Não criar índice temporal no SQL sem DBA e teste de impacto E3. DuckDB permanece enquanto atender metas; avaliar separação de serviços e armazenamento distribuído apenas com evidência.
+
+## 11. Checkpoint Git e continuidade
+Tag proposta: v1.0.0-rc1-ot-checkpoint. Commit registra código e documentação, não afirma liberação definitiva. Hash real deve ser obtido na máquina do projeto. Antes de commit: revisar git status, diff, arquivos não rastreados e staged; excluir .env, credenciais, bancos, Parquet, logs, backups, venv e dados de processo. Não usar git add . indiscriminadamente. Registrar versões de dependências sem segredos, resultados de testes e backup externo. Após commit, criar tag anotada sem sobrescrever tag existente. Não fazer push sem autorização. Próxima sessão deve partir do hash/tag real, deste documento e dos três testes pendentes; priorizar segurança OT e histórico, não novas ferramentas analíticas.
+
+## 12. Base documental e incertezas
+Fontes: conversas do projeto Industrial_analytics de 30/11 a 11/12/2026, logs e códigos fornecidos pelo usuário (analytics_store, pending, manager, engine, historical, catalog, remote, signals, analysis_api, wire, derived_catalog), pacote RC1 e checklist interativo. Não houve acesso direto ao host industrial, ao Git local ou aos bancos nesta elaboração. IP OT, regras efetivas, hash do commit, configuração de serviços, capacidade de restauração e métricas de carga prolongada ainda precisam ser registrados. Não confundir esta documentação com certificação de segurança ou liberação formal de produção.

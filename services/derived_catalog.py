@@ -26,8 +26,10 @@ def inventory(c):
     from services.lineage import enrich
     return enrich(c,result)
 
-def prepare(c):
+def prepare(c, selected=None):
     rows=inventory(c)
+    if selected is not None:
+        rows=[r for r in rows if r["tag_name"] in selected]
     raw={r[1].lower() for r in c.execute("PRAGMA table_info('process_samples')").fetchall()}
     if any(r['tag_name'].lower() in raw for r in rows): raise ValueError('Colisão de nome de sinal derivado')
     fields=['p.*']; joins=[]

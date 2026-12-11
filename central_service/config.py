@@ -6,7 +6,8 @@ load_dotenv(ROOT / ".env.central", override=True)
 PATH = ROOT / os.getenv("CENTRAL_DUCKDB_PATH","data/central_service_test.duckdb")
 if PATH.resolve() in {(ROOT/"data/analytics.duckdb").resolve(),(ROOT/"data/analitics.duckdb").resolve()}:
     raise ValueError("Esta versão exige banco isolado.")
-SOURCES = json.loads((ROOT/"sources.json").read_text(encoding="utf-8"))
+from central_service.registry import load
+SOURCES = load(ROOT / "sources.json")
 if len({s["source_id"] for s in SOURCES}) != len(SOURCES):
     raise ValueError("source_id duplicado")
 ENABLED = os.getenv("CENTRAL_ENABLE_ACQUISITION","false").lower()=="true"

@@ -4,7 +4,7 @@ import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 import pandas as pd
 
-from services.remote import database, catalog, values
+from services.remote import database, catalog, trend_values
 from ui.components import period, error
 from ui.interaction import cached_catalog
 from ui.chart_controls import interactive_chart
@@ -46,8 +46,11 @@ def render():
                 frames = {}
                 missing = []
                 with st.spinner('Consultando sinais...'):
+                    response = trend_values(equipment, selected, start, end, int(limit))
                     for signal in selected:
-                        df = values(equipment, signal, start, end, int(limit))
+                        df = response[signal]['frame']
+                        if response[signal]['reduced']:
+                            st.info(f'{signal}: visualização reduzida; estatísticas e CSV referem-se aos pontos exibidos.')
                         if df.empty:
                             missing.append(signal)
                             continue
@@ -106,7 +109,7 @@ def render():
         interactive_chart(fig, use_container_width=True)
         st.subheader('Estatísticas descritivas')
         st.dataframe(pd.DataFrame(stats), hide_index=True, width='stretch')
-        st.caption('Estatísticas sobre valores numéricos retornados; timestamps preservados sem interpolação.')
+        st.caption('Estatísticas e CSV dos pontos exibidos, não necessariamente de todas as amostras. Sem interpolação.')
         export=pd.concat(exports,ignore_index=True)
         st.download_button('Exportar histórico CSV', export.to_csv(index=False).encode('utf-8-sig'), f'{equipment}_sinais.csv', 'text/csv', on_click='ignore')
     except Exception as exc:

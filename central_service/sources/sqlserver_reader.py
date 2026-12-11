@@ -11,7 +11,7 @@ def connect(source):
     user=os.getenv("SQL_USER_"+sid) or os.getenv("SQL_USER","")
     pwd=os.getenv("SQL_PASSWORD_"+sid) or os.getenv("SQL_PASSWORD","")
     if not user or not pwd: raise ValueError("Credenciais ausentes para "+sid)
-    fields={"DRIVER":os.getenv("SQL_DRIVER","ODBC Driver 18 for SQL Server"),"SERVER":os.environ["SQL_SERVER"],"DATABASE":source["database"],"UID":user,"PWD":pwd,"Encrypt":"yes","TrustServerCertificate":"yes"}
+    fields={"DRIVER":os.getenv("SQL_DRIVER","ODBC Driver 18 for SQL Server"),"SERVER":os.environ[source.get("server_env", "SQL_SERVER")],"DATABASE":source["database"],"UID":user,"PWD":pwd,"Encrypt":"yes","TrustServerCertificate":"yes"}
     c=pyodbc.connect(";".join(k+"="+quote(v) for k,v in fields.items()),autocommit=True,timeout=15)
     c.timeout=30
     try: yield c

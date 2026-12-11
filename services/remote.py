@@ -28,3 +28,5 @@ for _name in 'catalog values period definitions put_condition put_formula put_in
 
 deletion_status = _operation("deletion_status")
 delete_derived = _operation("delete_derived")
+
+trend_values = _operation("trend_values")
