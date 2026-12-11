@@ -5,6 +5,7 @@ from plotly.subplots import make_subplots
 from plotly.colors import qualitative
 from services.remote import database, catalog, capsules_for_run, definitions, list_runs, values
 from ui import selection_labels as sl
+from ui.capsule_selector import select_capsules
 from ui.components import error
 from ui.chart_controls import interactive_chart
 from ui.capsule_alignment import align, prepare, volume_axis
@@ -30,10 +31,8 @@ def render():
         ids=list(dict.fromkeys(caps.run_id.tolist()))
         chosen=st.selectbox('Execução',[None]+ids,format_func=lambda x:'Todas as execuções' if x is None else runlabels[x],key=prefix+'run')
         if chosen is not None: caps=caps[caps.run_id==chosen]
-        typ=st.selectbox('Tipo de Capsule',['Todos']+sorted(caps.capsule_type.dropna().unique()),format_func=sl.fmt(sl.TYPES),key=prefix+'type')
-        if typ!='Todos': caps=caps[caps.capsule_type==typ]
+        selected=select_capsules(caps,studies,prefix+'bulk',3)
         with st.form(prefix+'form'):
-            selected=st.multiselect('Capsules',caps.capsule_id.tolist(),default=caps.capsule_id.tolist()[:3],format_func=sl.fmt(caplabels),max_selections=10)
             signals=st.multiselect('Sinais para comparar',names,default=names[:1],format_func=sl.fmt(labels),max_selections=8)
             mode=st.selectbox('Eixo X',list(MODES),format_func=sl.fmt(MODES))
             ref=st.selectbox('Referência acumulada (somente modo volume)',[None]+names,format_func=lambda x:'Selecione um volume acumulado' if x is None else labels[x])

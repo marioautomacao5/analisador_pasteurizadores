@@ -60,7 +60,7 @@ def render():
             conds = list(old.get('condition_ids') or [])
             forms = list(old.get('formula_ids') or [])
             inds = list(old.get('indicator_ids') or [])
-            types = list(dict.fromkeys(TYPES + [cfg.get('capsule_type', TYPES[0])]))
+            types = list(dict.fromkeys(TYPES + [x.get('config',{}).get('capsule_type','CUSTOM') for x in studies.values()] + [cfg.get('capsule_type', TYPES[0])]))
             with st.form(key+'form'):
                 sid = st.text_input('ID do estudo', value=chosen or '', disabled=editing, key=key+'id')
                 name = st.text_input('Nome', value=old.get('name') or '', key=key+'name')
@@ -70,6 +70,7 @@ def render():
                 selected_ind = st.multiselect('Indicadores a calcular por Capsule', _options(d['indicators'], 'indicator_id', inds), default=inds, format_func=sl.fmt(sl.named(d['indicators'],'indicator_id')), key=key+'inds')
                 a,b,c = st.columns(3)
                 captype = a.selectbox('Tipo de Capsule', types, index=types.index(cfg.get('capsule_type', TYPES[0])), format_func=sl.fmt(sl.TYPES), key=key+'type')
+                custom_type = st.text_input('Nome do tipo personalizado (quando Personalizado)', key=key+'custom')
                 gap = b.number_input('Lacuna máxima (s)', min_value=1.0, max_value=3600.0, value=float(cfg.get('max_gap_seconds', 120)), key=key+'gap')
                 merge = c.number_input('Unir intervalos próximos (s)', min_value=0.0, max_value=3600.0, value=float(cfg.get('merge_gap_seconds', 0)), key=key+'merge')
                 confirm = st.checkbox('Confirmo a atualização da definição existente', key=key+'confirm') if editing else True
@@ -82,6 +83,9 @@ def render():
                     raise ValueError('Confirme a atualização antes de salvar.')
                 cfg.setdefault('aggregation', 'mean')
                 cfg.setdefault('group_by', ['indicator', 'capsule_type'])
+                if captype == 'CUSTOM':
+                    captype = custom_type.strip()
+                    if not captype or captype in TYPES: raise ValueError('Informe um nome personalizado distinto dos tipos padrão.')
                 cfg.update(capsule_type=captype, max_gap_seconds=gap, merge_gap_seconds=merge)
                 with database(False) as c:
                     current = {s['study_id']: s for s in definitions(c)['studies']}

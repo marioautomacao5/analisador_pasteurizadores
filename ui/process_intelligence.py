@@ -2,13 +2,15 @@
 import numpy as np
 import pandas as pd
 
+from ui.variability import metrics
+
 def diagnose(y,p):
     y=np.asarray(y,float); c=np.asarray(p['center'],float); lo=np.asarray(p['lower'],float); hi=np.asarray(p['upper'],float)
     ok=np.isfinite(y)&np.isfinite(c)&np.isfinite(lo)&np.isfinite(hi)
     if not ok.any(): raise ValueError('Sem cobertura comparável')
     e=y[ok]-c[ok]; outside=ok&((y<lo)|(y>hi)); scale=(hi-lo)/2
     z=ok&(scale>0); idx=np.flatnonzero(outside); runs=np.split(idx,np.flatnonzero(np.diff(idx)>1)+1) if len(idx) else []
-    return {'Cobertura (%)':100*ok.mean(),'Fora da banda (%)':100*outside.sum()/ok.sum(),'MAE':float(np.mean(abs(e))),'RMSE':float(np.sqrt(np.mean(e**2))),'Viés':float(e.mean()),'Erro normalizado pela semibanda':float(np.mean(abs(y[z]-c[z])/scale[z])) if z.any() else np.nan,'Intervalos (%)':'; '.join(f'{100*r[0]/max(1,len(y)-1):.1f}–{100*r[-1]/max(1,len(y)-1):.1f}' for r in runs)}
+    return {**metrics(y,c,lo,hi),'Cobertura (%)':100*ok.mean(),'Fora da banda (%)':100*outside.sum()/ok.sum(),'MAE':float(np.mean(abs(e))),'RMSE':float(np.sqrt(np.mean(e**2))),'Viés':float(e.mean()),'Erro normalizado pela semibanda':float(np.mean(abs(y[z]-c[z])/scale[z])) if z.any() else np.nan,'Intervalos (%)':'; '.join(f'{100*r[0]/max(1,len(y)-1):.1f}–{100*r[-1]/max(1,len(y)-1):.1f}' for r in runs)}
 
 def pca_diagnostics(reference, observed):
     # Fit on independent reference cycles, not autocorrelated time points.

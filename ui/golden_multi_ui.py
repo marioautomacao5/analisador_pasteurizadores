@@ -5,6 +5,8 @@ import streamlit as st
 import plotly.graph_objects as go
 from services.remote import database,catalog,definitions,capsules,values,eval_condition
 from ui import selection_labels as sl
+from ui.capsule_selector import select_capsules
+from ui.variability import population
 from ui.golden_multi import METRICS,metric,curve,rank
 from ui import golden_registry as registry
 from ui.process_intelligence import diagnose,pca_diagnostics
@@ -47,8 +49,10 @@ def render_golden():
         upload=st.file_uploader('Importar configuração JSON',type=['json'],key=prefix+'upload')
         imported={}
         if upload: imported=json.loads(upload.getvalue()); imported=imported.get('config',imported)
-        studylabels=sl.named(defs['studies'],'study_id'); studies=[r['study_id'] for r in defs['studies'] if any(c['study_id']==r['study_id'] for c in caps)]; studies+=list(dict.fromkeys(r['study_id'] for r in caps if r['study_id'] not in studies)); study=st.selectbox('Estudo',studies,format_func=sl.fmt(studylabels),key=prefix+'study'); ids=[r['capsule_id'] for r in caps if r['study_id']==study]
-        chosen=st.multiselect('Capsules candidatas',ids,default=ids[:min(5,len(ids))],format_func=sl.fmt(cl),max_selections=30,key=prefix+'caps')
+        chosen=select_capsules(caps,defs['studies'],prefix+'bulk',0)
+        study_ids=list(dict.fromkeys(cm[i]['study_id'] for i in chosen))
+        study=study_ids[0] if len(study_ids)==1 else None
+        exclude=st.checkbox('Excluir outliers estatísticos da referência',value=False,key=prefix+'exclude')
         name=st.text_input('Nome do modelo',imported.get('name','Golden Batch multicritério'),key=prefix+'name'); gap=st.number_input('Lacuna máxima (s)',min_value=0.1,value=float(imported.get('gap',5)),key=prefix+'gap')
         defaults=imported.get('criteria',[]); count=st.number_input('Quantidade de critérios',1,20,max(1,min(20,len(defaults) or 1)),key=prefix+'count'); criteria=[]
         st.caption('Defina limites na unidade da métrica. Bom e ruim determinam a escala 0–100. Critérios obrigatórios não entram na média ponderada.')
@@ -68,26 +72,45 @@ def render_golden():
                 criteria.append(dict(metric=k,object=obj,target=target,required=required,good=good,bad=bad,low=low,high=high,weight=weight))
         signals=st.multiselect('Sinais do perfil multivariável',list(labels),default=[s for s in imported.get('signals',[]) if s in labels],format_func=sl.fmt(labels),max_selections=8,key=prefix+'signals')
         method=st.selectbox('Método de referência',['median','mean','best'],format_func=sl.fmt({'median':'Mediana das melhores','mean':'Média das melhores','best':'Melhor Capsule'}),key=prefix+'method'); top=st.number_input('Quantidade de melhores Capsules',1,30,3,key=prefix+'top'); sigma=st.number_input('Banda (desvios padrão)',min_value=0.1,value=2.,key=prefix+'sigma')
-        config=dict(name=name,gap=gap,criteria=criteria,signals=signals,method=method,top=top,sigma=sigma,source=source,study=study)
+        config=dict(name=name,gap=gap,criteria=criteria,signals=signals,method=method,top=top,sigma=sigma,source=source,study=study,studies=study_ids,capsule_type=cm[chosen[0]]['capsule_type'] if chosen else None)
         st.download_button('Exportar configuração',json.dumps(config,ensure_ascii=False,indent=2),'golden_config.json','application/json')
         if st.button('Avaliar e construir referência',type='primary',key=prefix+'go'):
             st.session_state.pop(prefix+'result',None)
             if not chosen or any(c['good']==c['bad'] for c in criteria) or not sum(c['weight'] for c in criteria if not c['required']): raise ValueError('Selecione ciclos, limites distintos e ao menos um critério classificatório com peso positivo.')
-            records={}; errors=[]
+            if len({cm[i]['capsule_type'] for i in chosen})>1: raise ValueError('Selecione um único tipo de Capsule.')
+            records={}; errors=[]; diagnostics=[]; rejected=set(); cache={}
             with st.spinner('Avaliando ciclos...'):
                 for cid in chosen:
                     records[cid],err=evaluate(source,cm[cid],criteria,gap); errors.extend(f'{cl[cid]}: {e}' for e in err)
-                ranking,detail=rank(records,criteria); winners=ranking.loc[ranking.elegivel,'capsule_id'].tolist()[:1 if method=='best' else top]; profiles={}
-                for s in signals:
+                ranking,detail=rank(records,criteria)
+                for signal in signals:
+                    curves={}; durations={}
+                    for cid in chosen:
+                        try:
+                            cap=cm[cid]; y=curve(fetch(source,signal,cap),cap['start_timestamp'],cap['end_timestamp'],gap,step=is_step(signal,meta))
+                            if np.isfinite(y).mean()<.95: raise ValueError('Cobertura alinhada inferior a 95%')
+                            curves[cid]=y; durations[cid]=(pd.Timestamp(cap['end_timestamp'])-pd.Timestamp(cap['start_timestamp'])).total_seconds()
+                        except Exception as e:
+                            rejected.add(cid); errors.append(f'{cl[cid]} / {signal}: {e}')
+                    cache[signal]=curves
+                    if curves:
+                        report=population(curves,durations); diagnostics.extend(report.assign(Sinal=signal).to_dict('records'))
+                        if exclude: rejected.update(report.loc[report.Outlier,'capsule_id'])
+                ranking['excluido_diagnostico']=ranking.capsule_id.isin(rejected)
+                winners=ranking.loc[ranking.elegivel & ~ranking.excluido_diagnostico,'capsule_id'].tolist()[:1 if method=='best' else top]; profiles={}
+                for signal in signals:
                     if not winners: break
-                    try:
-                        arr=np.vstack([curve(fetch(source,s,cm[cid]),cm[cid]['start_timestamp'],cm[cid]['end_timestamp'],gap,step=is_step(s,meta)) for cid in winners]); center=np.nanmedian(arr,axis=0) if method=='median' else np.nanmean(arr,axis=0); std=np.nanstd(arr,axis=0); profiles[s]={'center':center.tolist(),'lower':(center-sigma*std).tolist(),'upper':(center+sigma*std).tolist()}
-                    except Exception as e: errors.append(f'{labels[s]}: {e}')
-            model=dict(config=config,winners=winners,profiles=profiles,ranking=ranking.to_dict('records'),detail=detail.to_dict('records'))
+                    arr=np.vstack([cache[signal][cid] for cid in winners]); center=np.nanmedian(arr,axis=0) if method=='median' else np.nanmean(arr,axis=0); std=np.nanstd(arr,axis=0)
+                    profiles[signal]={'center':center.tolist(),'lower':(center-sigma*std).tolist(),'upper':(center+sigma*std).tolist()}
+            model=dict(diagnostics=diagnostics,excluded=list(rejected),config=config,winners=winners,profiles=profiles,ranking=ranking.to_dict('records'),detail=detail.to_dict('records'))
             st.session_state[prefix+'result']=(model,errors)
         if prefix+'result' in st.session_state:
             model,errors=st.session_state[prefix+'result']; st.caption('Resultado da última avaliação; alterações exigem nova execução.')
             for e in errors: st.warning(e)
+            if model.get('diagnostics'):
+                st.subheader('Indicadores de erro e outliers — população candidata')
+                st.caption('Referência exploratória: mediana e P5–P95; mínimo de cinco ciclos para sinalização robusta.')
+                st.dataframe(pd.DataFrame(model['diagnostics']),width='stretch')
             for key in ('ranking','detail'):
                 df=pd.DataFrame(model[key]); df['Capsule']=df.capsule_id.map(cl); st.dataframe(df.drop(columns='capsule_id'),width='stretch')
             for s,p in model['profiles'].items():
@@ -116,8 +139,8 @@ def render_deviation():
         cfg=model['config']; profiles=model['profiles']
         if cfg['source']!=source or not profiles: raise ValueError('Modelo incompatível ou sem perfis')
         if choice=='import' and st.button('Salvar modelo importado'): st.success(registry.save(model))
-        ids=[r['capsule_id'] for r in caps if r['study_id']==cfg['study'] and r['capsule_id'] not in model['winners']]
-        selected=st.multiselect('Capsules para comparação (fora da referência)',ids,format_func=sl.fmt(cl),max_selections=30,key='pi_caps_'+source+choice)
+        ids=[r['capsule_id'] for r in caps if (not cfg.get('capsule_type') or r['capsule_type']==cfg['capsule_type']) and r['capsule_id'] not in model['winners']]
+        selected=select_capsules([cm[i] for i in ids],defs['studies'],'pi_bulk_'+source+choice,0)
         key='pi_result_'+source
         if st.button('Pesquisar desvios',type='primary'):
             st.session_state.pop(key,None)
