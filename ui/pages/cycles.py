@@ -122,7 +122,8 @@ def render():
             if runs.empty:
                 st.info('Nenhuma execução registrada.'); return
             study_labels = sl.named(d['studies'],'study_id')
-            ids = sorted(runs.study_id.dropna().unique().tolist())
+            ids = [r["study_id"] for r in d["studies"] if r["study_id"] in set(runs.study_id.dropna())]
+            ids += [x for x in runs.study_id.dropna().unique() if x not in ids]
             selected = st.selectbox('Filtrar por estudo', [None]+ids, format_func=lambda x: 'Todos os estudos' if x is None else study_labels.get(x,x), key=prefix+'filter')
             if selected is not None:
                 runs = runs[runs.study_id == selected]

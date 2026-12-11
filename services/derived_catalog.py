@@ -18,11 +18,11 @@ def inventory(c):
     result=[]
     for kind,runs,vals,name,parent,value,unit in SPECS:
         if not (exists(c,runs) and exists(c,vals)): continue
-        for rid,label,origin,u in c.execute(f'SELECT run_id,{name},{parent or "NULL"},{unit or "NULL"} FROM {runs} ORDER BY run_id').fetchall():
+        for rid,label,origin,u,created in c.execute(f'SELECT run_id,{name},{parent or "NULL"},{unit or "NULL"},created_at FROM {runs} ORDER BY created_at DESC NULLS LAST, run_id').fetchall():
             if not re.fullmatch(r'[0-9a-fA-F-]{36}',str(rid)): continue
             # Full UUID makes versions independent even with identical names.
             tag='DER_'+kind.upper()+'_'+re.sub(r'[^a-zA-Z0-9_]', '_',str(label or kind))[:60]+'_'+rid.replace('-','')
-            result.append(dict(tag_name=tag,data_type='DOUBLE',description=str(label),unit=u,process_area=None,signal_function=kind,engineering_min=None,engineering_max=None,is_analytical=True,validation_status='DERIVED',source=kind,run_id=rid,parent_signal=origin,table=vals,value_column=value))
+            result.append(dict(tag_name=tag,data_type='DOUBLE',description=str(label),unit=u,process_area=None,signal_function=kind,engineering_min=None,engineering_max=None,is_analytical=True,validation_status='DERIVED',source=kind,run_id=rid,created_at=created,parent_signal=origin,table=vals,value_column=value))
     from services.lineage import enrich
     return enrich(c,result)
 

@@ -18,8 +18,12 @@ def definitions(conn):
             "indicators": repository.list_indicators(conn), "studies": repository.list_studies(conn)}
 
 
-def put_condition(conn, cid, name, expression, description=""):
-    init(conn); repository.save_condition(conn, ConditionDefinition(cid, name, expression, description))
+def put_condition(conn, cid, name, expression, description="", create_only=False):
+    init(conn)
+    # API holds the per-equipment lock for this entire operation.
+    if create_only and repository.get_condition(conn, cid) is not None:
+        raise ValueError("ID existente: selecione para editar")
+    repository.save_condition(conn, ConditionDefinition(cid, name, expression, description))
 
 
 def put_formula(conn, fid, name, expression, description="", unit=None):

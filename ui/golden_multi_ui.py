@@ -47,7 +47,7 @@ def render_golden():
         upload=st.file_uploader('Importar configuração JSON',type=['json'],key=prefix+'upload')
         imported={}
         if upload: imported=json.loads(upload.getvalue()); imported=imported.get('config',imported)
-        studylabels=sl.named(defs['studies'],'study_id'); studies=list(dict.fromkeys(r['study_id'] for r in caps)); study=st.selectbox('Estudo',studies,format_func=sl.fmt(studylabels),key=prefix+'study'); ids=[r['capsule_id'] for r in caps if r['study_id']==study]
+        studylabels=sl.named(defs['studies'],'study_id'); studies=[r['study_id'] for r in defs['studies'] if any(c['study_id']==r['study_id'] for c in caps)]; studies+=list(dict.fromkeys(r['study_id'] for r in caps if r['study_id'] not in studies)); study=st.selectbox('Estudo',studies,format_func=sl.fmt(studylabels),key=prefix+'study'); ids=[r['capsule_id'] for r in caps if r['study_id']==study]
         chosen=st.multiselect('Capsules candidatas',ids,default=ids[:min(5,len(ids))],format_func=sl.fmt(cl),max_selections=30,key=prefix+'caps')
         name=st.text_input('Nome do modelo',imported.get('name','Golden Batch multicritério'),key=prefix+'name'); gap=st.number_input('Lacuna máxima (s)',min_value=0.1,value=float(imported.get('gap',5)),key=prefix+'gap')
         defaults=imported.get('criteria',[]); count=st.number_input('Quantidade de critérios',1,20,max(1,min(20,len(defaults) or 1)),key=prefix+'count'); criteria=[]

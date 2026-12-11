@@ -43,6 +43,7 @@ def _render_calculus(tags, conditions, tag_rows):
                         operation="integral" if operation=="Integral acumulada" else "derivative",result=result,
                         unit=unit or None,order=int(order),time_unit=time_unit,max_gap_seconds=float(max_gap),
                         condition_id=None if condition.startswith("(") else condition,initial_value=float(initial))
+                    st.session_state.pop("_ui_catalog_cache",None)
                     st.success(f"Sinal derivado salvo. Run ID: {result['run_id']} | {result['valid_values']:,} valores válidos")
                 else:
                     st.session_state["calculus_preview"]=result

@@ -103,7 +103,7 @@ def load_advanced_condition(registered):
     st.session_state["adv_condition_json"] = expression
 
 
-def save_condition(cid, name, expression, description):
+def save_condition(cid, name, expression, description, create_only=False):
 
     if not cid.strip():
         raise ValueError("Informe o ID da Condition.")
@@ -121,7 +121,7 @@ def save_condition(cid, name, expression, description):
             cid.strip(),
             name.strip(),
             expression,
-            description
+            description, create_only=create_only
         )
 
 
@@ -183,182 +183,9 @@ def render():
         # CONSTRUTOR VISUAL
         # ==================================================
 
-        with st.expander(
-            "Construtor visual",
-            expanded=True
-        ):
-
-            a, b = st.columns(2)
-
-            cid = a.text_input(
-                "ID da Condition",
-                placeholder="COND_TT07_ESTERILIZACAO",
-                key="condition_visual_id"
-            )
-
-            name = b.text_input(
-                "Nome",
-                placeholder="Temperatura de esterilização",
-                key="condition_visual_name"
-            )
-
-            description = st.text_input(
-                "Descrição / finalidade",
-                key="condition_visual_description"
-            )
-
-            logic = st.radio(
-                "Combinação das regras",
-                ["and", "or"],
-                horizontal=True,
-                format_func=lambda x: (
-                    "TODAS (AND)"
-                    if x == "and"
-                    else "QUALQUER (OR)"
-                ),
-                key="condition_visual_logic"
-            )
-
-            count = st.number_input(
-                "Quantidade de regras",
-                min_value=1,
-                max_value=5,
-                value=2,
-                step=1,
-                key="condition_rule_count"
-            )
-
-            clauses = []
-
-            # ==============================================
-            # GERAÇÃO DINÂMICA DAS REGRAS
-            # ==============================================
-
-            for i in range(int(count)):
-
-                st.divider()
-
-                st.markdown(f"**Regra {i + 1}**")
-
-                x, y, z = st.columns([2, 1.5, 1.5])
-
-                sig = x.selectbox(
-                    f"Sinal {i + 1}",
-                    tags,
-                    format_func=sl.fmt(sl.signals(tag_rows)),
-                    key=f"cond_sig_{i}"
-                )
-
-                op = y.selectbox(
-                    f"Operador {i + 1}",
-                    OPS,
-                    key=f"cond_op_{i}",
-                    format_func=lambda v: LABELS[v]
-                )
-
-                if op == "between":
-
-                    lo = z.number_input(
-                        f"Mínimo {i + 1}",
-                        value=0.0,
-                        key=f"cond_lo_{i}"
-                    )
-
-                    hi = z.number_input(
-                        f"Máximo {i + 1}",
-                        value=100.0,
-                        key=f"cond_hi_{i}"
-                    )
-
-                    clauses.append({
-                        "operator": op,
-                        "signal": sig,
-                        "minimum": lo,
-                        "maximum": hi
-                    })
-
-                elif op in ("is_null", "is_not_null"):
-
-                    clauses.append({
-                        "operator": op,
-                        "signal": sig
-                    })
-
-                else:
-
-                    val = z.number_input(
-                        f"Valor {i + 1}",
-                        value=0.0,
-                        key=f"cond_val_{i}"
-                    )
-
-                    clauses.append({
-                        "operator": op,
-                        "signal": sig,
-                        "value": val
-                    })
-
-            st.divider()
-
-            # ==============================================
-            # CONSTRUÇÃO DA EXPRESSÃO
-            # ==============================================
-
-            expression = (
-                clauses[0]
-                if len(clauses) == 1
-                else {
-                    "operator": logic,
-                    "conditions": clauses
-                }
-            )
-
-            with st.expander("Visualizar expressão JSON"):
-
-                st.json(expression)
-
-            # ==============================================
-            # SALVAR CONDITION VISUAL
-            # ==============================================
-
-            if st.button(
-                "Salvar Condition",
-                type="primary",
-                key="save_condition_visual"
-            ):
-
-                try:
-
-                    for i, clause in enumerate(clauses):
-
-                        if clause["operator"] == "between":
-
-                            if clause["minimum"] > clause["maximum"]:
-
-                                raise ValueError(
-                                    f"Regra {i + 1}: "
-                                    "o mínimo não pode superar "
-                                    "o máximo."
-                                )
-
-                    with st.spinner("Salvando Condition..."):
-
-                        save_condition(
-                            cid,
-                            name,
-                            expression,
-                            description
-                        )
-
-                    st.success(
-                        f"Condition '{cid.strip()}' "
-                        "salva com sucesso."
-                    )
-
-                    defs = refresh_definitions()
-
-                except Exception as exc:
-                    error(exc)
+        from ui.condition_builder import render_builder
+        if render_builder(tags, tag_rows, defs, save_condition):
+            defs = refresh_definitions()
 
         # ==================================================
         # EDITOR AVANÇADO JSON
@@ -397,7 +224,7 @@ def render():
 
             st.selectbox(
                 "Selecionar Condition existente",
-                options=[""] + sorted(registered_conditions),
+                options=[""] + list(registered_conditions),
                 format_func=lambda x: (
                     f"{x} — "
                     f"{registered_conditions[x].get('name') or registered_conditions[x].get('condition_name') or ''}"
@@ -446,7 +273,7 @@ def render():
 
             adv_id = a.text_input(
                 "ID da Condition avançada",
-                key="adv_condition_id"
+                key="adv_condition_id", disabled=bool(selected)
             )
 
             adv_name = b.text_input(
@@ -530,7 +357,7 @@ def render():
                             adv_id,
                             adv_name,
                             parsed,
-                            adv_desc
+                            adv_desc, create_only=not bool(selected)
                         )
 
                     st.success(
@@ -651,9 +478,10 @@ def render():
 def temporal_panel(defs):
     with st.expander("Condição temporal — duração de ocorrências"):
         st.caption("Somente ocorrências completas, com transições observadas. Lacunas, nulos e timestamps duplicados interrompem a validação. Referência estatística exige três ocorrências completas.")
-        rows={r['condition_id']:r for r in defs.get('conditions',[]) if r.get('active',True)}
+        all_rows={r['condition_id']:r for r in defs.get('conditions',[])}
+        rows={k:r for k,r in all_rows.items() if r.get('active',True)}
         if not rows: return
-        base=st.selectbox('Condição de origem',list(rows),key='temporal_base')
+        base=st.selectbox('Condição de origem',list(rows),index=None,placeholder='Selecione a origem',key='temporal_base')
         with st.form('temporal_form'):
             cid=st.text_input('ID da condição temporal')
             name=st.text_input('Nome da condição temporal')
@@ -668,8 +496,9 @@ def temporal_panel(defs):
             confirm=st.checkbox('Confirmo substituir a definição se o ID já existir')
             if st.form_submit_button('Salvar condição temporal'):
                 try:
+                    if base is None: raise ValueError('Selecione a condição de origem')
                     if cid.strip()==base: raise ValueError('Use ID diferente da origem')
-                    if cid.strip() in rows and not confirm: raise ValueError('Confirme atualização')
+                    if cid.strip() in all_rows and not confirm: raise ValueError('Confirme atualização')
                     expr=rows[base]['expression']; expr=json.loads(expr) if isinstance(expr,str) else expr
                     if 'duration_filter' in json.dumps(expr): raise ValueError('Origem temporal aninhada não suportada')
                     if op in ('between','outside') and hi<lo: raise ValueError('Limites invertidos')
@@ -678,6 +507,6 @@ def temporal_panel(defs):
                         x,y=datetime.fromisoformat(a),datetime.fromisoformat(b)
                         if x>=y or x.tzinfo or y.tzinfo: raise ValueError('Referência inválida')
                     expression=dict(operator='duration_filter',condition=expr,comparison=op,mode=mode,minimum=lo,maximum=hi,max_gap_seconds=gap,reference_start=a,reference_end=b,percentile=q,source_condition_id=base)
-                    save_condition(cid,name,expression,'Filtro temporal; expressão de origem copiada: '+base)
+                    save_condition(cid,name,expression,'Filtro temporal; expressão de origem copiada: '+base,create_only=not confirm)
                     st.success('Condição salva. Avalie no painel abaixo após atualizar a página.')
                 except Exception as exc: error(exc)

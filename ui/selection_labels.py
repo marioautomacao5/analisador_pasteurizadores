@@ -42,3 +42,12 @@ def fmt(labels):
 TYPES={'PRODUCTION_CYCLE':'Ciclo de produção','CIP_CYCLE':'Ciclo CIP','BATCH':'Batelada','PROCESS_STATE':'Estado de processo','CUSTOM':'Personalizado'}
 EQUIPMENT={'PET':'PET — Pasteurizador PET', **{f'SIG{i:02}':f'SIG{i:02} — Pasteurizador SIG {i:02}' for i in range(1,4)}}
 AGG=dict(zip(['mean','sum','min','max','count','first','last','std','duration'],['Média','Soma','Mínimo','Máximo','Contagem','Primeiro','Último','Desvio padrão','Duração']))
+
+
+def newest(data,key,field='created_at'):
+    """Newest first; unknown dates last, alphabetical ID as stable tie-break."""
+    items=sorted(rows(data),key=lambda r: str(r[key]).casefold())
+    def stamp(r):
+        v=pd.to_datetime(r.get(field),errors='coerce',utc=True)
+        return (not pd.isna(v), v.value if not pd.isna(v) else 0)
+    return sorted(items,key=stamp,reverse=True)

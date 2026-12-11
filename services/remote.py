@@ -8,7 +8,7 @@ SOURCE=ContextVar('equipment',default='PET')
 URL=os.getenv('ANALYTICS_API_URL','http://127.0.0.1:8765').rstrip('/')
 
 def sources():
-    r=requests.get(URL+'/api/v1/sources',timeout=10); r.raise_for_status(); return r.json()
+    r=requests.get(URL+'/api/v1/sources',timeout=10); r.raise_for_status(); return sorted(r.json(),key=lambda x: x["source_id"].casefold())
 
 @contextmanager
 def database(read_only=False):

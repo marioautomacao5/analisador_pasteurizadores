@@ -101,7 +101,7 @@ def list_conditions(conn, active_only=False):
     if active_only:
         sql += " WHERE active = TRUE"
 
-    sql += " ORDER BY condition_id"
+    sql += " ORDER BY created_at DESC NULLS LAST, lower(condition_id), condition_id"
 
     results = _fetch_all(conn, sql)
 
@@ -167,7 +167,7 @@ def list_formulas(conn, active_only=False):
     if active_only:
         sql += " WHERE active = TRUE"
 
-    sql += " ORDER BY formula_id"
+    sql += " ORDER BY created_at DESC NULLS LAST, lower(formula_id), formula_id"
 
     results = _fetch_all(conn, sql)
 
@@ -245,7 +245,7 @@ def list_indicators(conn, active_only=False):
     if active_only:
         sql += " WHERE i.active = TRUE"
 
-    sql += " ORDER BY i.indicator_id"
+    sql += " ORDER BY i.created_at DESC NULLS LAST, lower(i.indicator_id), i.indicator_id"
 
     return _fetch_all(conn, sql)
 
@@ -347,7 +347,7 @@ def list_studies(conn, active_only=False):
     if active_only:
         sql += " WHERE active = TRUE"
 
-    sql += " ORDER BY study_id"
+    sql += " ORDER BY created_at DESC NULLS LAST, lower(study_id), study_id"
 
     results = _fetch_all(conn, sql)
 

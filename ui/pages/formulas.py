@@ -63,6 +63,7 @@ def render():
             if y.button("Materializar sinal derivado"):
                 try:
                     with database(False) as conn: result=materialize_formula(conn,selected,start,end)
+                    st.session_state.pop("_ui_catalog_cache",None)
                     st.success(f"Sinal derivado persistido em camada separada: {result}")
                 except Exception as exc: error(exc)
             with database(True) as conn: derived=list_derived_runs(conn)
