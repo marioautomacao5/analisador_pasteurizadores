@@ -156,7 +156,7 @@ def detect_state_intervals(
 
     sql_expression, expression_params = _build_expression(
         expression,
-        available_signals,
+        available_signals, start_timestamp, end_timestamp,
     )
 
     # 3. Monta os filtros

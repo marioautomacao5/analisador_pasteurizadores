@@ -123,7 +123,7 @@ def _condition_mask(conn, condition_id, df):
     from analytics.conditions import _build_expression, _get_available_signals
     expression = row[0]
     if isinstance(expression, str): expression = json.loads(expression)
-    sql, params = _build_expression(expression, _get_available_signals(conn))
+    sql, params = _build_expression(expression, _get_available_signals(conn), df.sample_timestamp.iloc[0].to_pydatetime(), df.sample_timestamp.iloc[-1].to_pydatetime())
     # Consulta em lote e usa event_key para preservar correspondência exata
     # mesmo quando há timestamps repetidos. Evita uma consulta por amostra.
     matched = conn.execute(

@@ -81,6 +81,8 @@ def render():
                     run = persist_cleansed_series(source,name,p['signal'],p['method'],p['window'],df,parameters=p['parameters'])
                     st.session_state.pop('_ui_catalog_cache', None)
                     st.success(f'Série persistida: {run}. Disponível no catálogo na próxima interação.')
+        from ui.object_controls import derived_controls
+        derived_controls(source,"cleansing",p)
         with st.expander('Receitas e séries salvas'):
             if st.button('Atualizar lista',key='clean_refresh'):
                 st.session_state['clean_saved'] = (source,list_cleansing_recipes(source),list_cleansed_runs(source))

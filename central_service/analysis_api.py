@@ -31,6 +31,9 @@ def update_metadata(c,tag,description,unit,area,function):
 from services.derived_delete import deletion_status, delete_derived
 OPERATIONS.update(deletion_status=deletion_status,delete_derived=delete_derived)
 
+from services.object_management import refresh_clean, delete_study, delete_study_run
+OPERATIONS.update(refresh_clean=refresh_clean,delete_study=delete_study,delete_study_run=delete_study_run)
+
 from services.trend_query import trend_values
 OPERATIONS["trend_values"]=trend_values
 
@@ -45,7 +48,7 @@ def invoke(source:str,operation:str,body:dict,request:Request):
         def work():
             with equipment_connection(source) as c:
                 from services.derived_catalog import prepare
-                if operation not in {"catalog", "period", "count_capsules", "derived_values", "trend_values"}:
+                if operation not in {"catalog", "period", "count_capsules", "derived_values", "trend_values", "deletion_status", "delete_derived", "refresh_clean", "delete_study", "delete_study_run"}:
                     prepare(c)
                 result=OPERATIONS[operation](c,*args,**kwargs)
                 if operation=="catalog":

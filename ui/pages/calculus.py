@@ -85,6 +85,8 @@ def render():
             return
 
         _render_calculus(tags, defs["conditions"], tag_rows)
+        from ui.object_controls import derived_controls
+        with database(True) as conn: derived_controls(conn,"calculus")
 
     except Exception as exc:
         error(exc)

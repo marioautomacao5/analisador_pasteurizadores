@@ -173,6 +173,8 @@ def render():
 
             defs = definitions(c)
 
+        temporal_panel(defs)
+
         if not tags:
             st.warning("Nenhum sinal analítico disponível.")
             return
@@ -645,3 +647,37 @@ def render():
 
     except Exception as exc:
         error(exc)
+
+def temporal_panel(defs):
+    with st.expander("Condição temporal — duração de ocorrências"):
+        st.caption("Somente ocorrências completas, com transições observadas. Lacunas, nulos e timestamps duplicados interrompem a validação. Referência estatística exige três ocorrências completas.")
+        rows={r['condition_id']:r for r in defs.get('conditions',[]) if r.get('active',True)}
+        if not rows: return
+        base=st.selectbox('Condição de origem',list(rows),key='temporal_base')
+        with st.form('temporal_form'):
+            cid=st.text_input('ID da condição temporal')
+            name=st.text_input('Nome da condição temporal')
+            mode=st.selectbox('Referência',['fixed','mean','median','percentile'],format_func=lambda x:{'fixed':'Segundos','mean':'Média × fator','median':'Mediana × fator','percentile':'Percentil × fator'}[x])
+            op=st.selectbox('Comparação',['greater_equal','greater_than','less_equal','less_than','between','outside'],format_func=lambda x:{'greater_equal':'≥','greater_than':'>','less_equal':'≤','less_than':'<','between':'Entre','outside':'Fora'}[x])
+            lo=st.number_input('Limite inferior / valor (segundos ou fator)',min_value=0.,value=60.)
+            hi=st.number_input('Limite superior (para intervalo)',min_value=0.,value=120.)
+            gap=st.number_input('Lacuna máxima (s)',min_value=0.001,value=3.)
+            a=st.text_input('Início da referência (ISO, se estatística)')
+            b=st.text_input('Fim da referência (ISO, se estatística)')
+            q=st.number_input('Percentil (0 a 1)',min_value=0.,max_value=1.,value=0.5)
+            confirm=st.checkbox('Confirmo substituir a definição se o ID já existir')
+            if st.form_submit_button('Salvar condição temporal'):
+                try:
+                    if cid.strip()==base: raise ValueError('Use ID diferente da origem')
+                    if cid.strip() in rows and not confirm: raise ValueError('Confirme atualização')
+                    expr=rows[base]['expression']; expr=json.loads(expr) if isinstance(expr,str) else expr
+                    if 'duration_filter' in json.dumps(expr): raise ValueError('Origem temporal aninhada não suportada')
+                    if op in ('between','outside') and hi<lo: raise ValueError('Limites invertidos')
+                    if mode!='fixed':
+                        from datetime import datetime
+                        x,y=datetime.fromisoformat(a),datetime.fromisoformat(b)
+                        if x>=y or x.tzinfo or y.tzinfo: raise ValueError('Referência inválida')
+                    expression=dict(operator='duration_filter',condition=expr,comparison=op,mode=mode,minimum=lo,maximum=hi,max_gap_seconds=gap,reference_start=a,reference_end=b,percentile=q,source_condition_id=base)
+                    save_condition(cid,name,expression,'Filtro temporal; expressão de origem copiada: '+base)
+                    st.success('Condição salva. Avalie no painel abaixo após atualizar a página.')
+                except Exception as exc: error(exc)

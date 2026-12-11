@@ -11,6 +11,10 @@ def render():
     try:
         with database(True) as c:
             d=definitions(c); runs=list_runs(c); recipes=list_cleansing_recipes(c)
+        from ui.object_controls import study_controls, derived_controls
+        with database(True) as c:
+            study_controls(c,d,runs)
+            derived_controls(c,"formula")
         tabs=st.tabs(["Studies","Conditions","Formulas","Indicators","Runs","Cleansing recipes"])
         datasets=[d["studies"],d["conditions"],d["formulas"],d["indicators"],runs,recipes]
         for tab,data in zip(tabs,datasets):

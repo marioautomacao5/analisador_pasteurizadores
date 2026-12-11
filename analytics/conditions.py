@@ -19,6 +19,7 @@ SUPPORTED_OPERATORS = {
     "and",
     "or",
     "not",
+    "duration_filter",
 }
 
 
@@ -99,6 +100,7 @@ def _validate_signal(
 def _build_expression(
     expression: dict,
     available_signals: set[str],
+    period_start=None, period_end=None,
 ) -> tuple[str, list]:
     """
     Converte uma expressão estruturada em SQL parametrizado.
@@ -124,6 +126,10 @@ def _build_expression(
     if operator not in SUPPORTED_OPERATORS:
         raise ValueError(f"Operador não suportado: {operator}")
 
+    if operator == "duration_filter":
+        from analytics.temporal import duration_sql
+        return duration_sql(expression, available_signals, period_start, period_end)
+
     # Operadores lógicos
     if operator in ("and", "or"):
         conditions = expression.get("conditions")
@@ -140,7 +146,7 @@ def _build_expression(
         for condition in conditions:
             sql, condition_params = _build_expression(
                 condition,
-                available_signals,
+                available_signals, period_start, period_end,
             )
             parts.append(f"({sql})")
             params.extend(condition_params)
@@ -154,7 +160,7 @@ def _build_expression(
 
         sql, params = _build_expression(
             condition,
-            available_signals,
+            available_signals, period_start, period_end,
         )
 
         return f"NOT ({sql})", params
@@ -295,7 +301,7 @@ def evaluate_condition(
     # 3. Constrói a expressão SQL
     sql_expression, expression_params = _build_expression(
         expression,
-        available_signals,
+        available_signals, start_timestamp, end_timestamp,
     )
 
     # 4. Constrói os filtros temporais e de qualidade
