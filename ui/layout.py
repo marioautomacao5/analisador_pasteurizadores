@@ -181,6 +181,15 @@ def setup():
         border-radius: 8px;
     }
 
+    /* Cabeçalhos de expansores: fundo e texto coerentes */
+    [data-testid="stExpander"] summary {
+        background-color: #263b49 !important;
+        color: #f1f5f9 !important;
+    }
+    [data-testid="stExpander"] summary * {
+        color: #f1f5f9 !important;
+        opacity: 1 !important;
+    }
     </style>
     """, unsafe_allow_html=True)
 

@@ -29,163 +29,145 @@ def check(j):
     with LOCK:
         current=next(x for x in jobs() if x['id']==j['id'])
         if current['status'] in ('paused','cancelled'): raise InterruptedError(current['status'])
-    engine.guard()
+    # Resource waits occur outside DuckDB transactions and equipment locks.
+    while True:
+        r=engine.resources()
+        limits=dict(ram=float(engine.env('HISTORY_MIN_FREE_RAM_GB',engine.env('MIN_FREE_RAM_GB',3)))*1024**3,
+                    cpu=float(engine.env('MAX_CPU_PERCENT',75)),
+                    free=(float(engine.env('MIN_FREE_DISK_GB',20))+.5)*1024**3)
+        reasons=[k for k in ('ram','cpu','free') if (r[k]>limits[k] if k=='cpu' else r[k]<limits[k])]
+        j['resources']=r
+        if not reasons and j.get('phase')=='waiting_resources':
+            for _ in range(3):
+                if STOP.wait(10): raise InterruptedError('Serviço encerrado')
+                with LOCK:
+                    if next(x for x in jobs() if x['id']==j['id'])['status'] in ('paused','cancelled'): raise InterruptedError('Interrompido')
+                r=engine.resources(); j['resources']=r
+                if r['ram']<limits['ram'] or r['cpu']>limits['cpu'] or r['free']<limits['free']:
+                    reasons=['estabilização']; break
+        if not reasons:
+            j.update(phase=j.get('work_phase','validation'),error=None)
+            return
+        j.update(phase='waiting_resources',error='Recursos: '+', '.join(reasons))
+        save(j)
+        STOP.wait(10)
+        if STOP.is_set(): raise InterruptedError('Serviço encerrado')
+        with LOCK:
+            if next(x for x in jobs() if x['id']==j['id'])['status'] in ('paused','cancelled'):
+                raise InterruptedError('Interrompido')
 def boundary(sid,stamp,end):
     def inspect(c):
         engine.init(c)
+        return c.execute("SELECT count(*) FROM storage_manifest WHERE source_id=? AND kind='analytics' AND purged",[sid]).fetchone()[0]
+    if MANAGER.call(inspect,name='history.archive_guard',priority=20):
+        raise ValueError('Arquivo analítico expurgado: reconciliação externa necessária')
 
-        if c.execute("""
-            SELECT count(*)
-            FROM storage_manifest
-            WHERE source_id=?
-              AND (purged OR kind<>'raw')
-        """,[sid]).fetchone()[0]:
-            raise ValueError(
-                'Expurgo ou arquivo analitico existente: '
-                'reconciliacao necessaria'
-            )
+def digest(p):
+    import hashlib
+    with p.open('rb') as f:
+        return hashlib.file_digest(f,'sha256').hexdigest()
 
-        missing = c.execute("""
-            SELECT count(*)
-            FROM storage_keys k
-            WHERE k.source_id=?
-              AND k.kind='raw'
-              AND NOT EXISTS (
-                  SELECT 1
-                  FROM cdc_events e
-                  WHERE e.event_key=k.event_key
-                    AND e.source_id=k.source_id
-              )
-        """,[sid]).fetchone()[0]
+def publish(j,p,tags,start,end):
+    sid=j['source_id']; checksum=digest(p)
+    with equipment_connection(sid) as c:
+        c.execute("CREATE TABLE IF NOT EXISTS history_rc2_ledger(job VARCHAR, checksum VARCHAR, rows BIGINT, inserted BIGINT, skipped BIGINT, conflicts BIGINT, PRIMARY KEY(job,checksum))")
+        c.execute("CREATE TABLE IF NOT EXISTS history_rc2_conflicts(job VARCHAR, checksum VARCHAR, sample_timestamp TIMESTAMP, incoming JSON, existing JSON)")
+        prior=c.execute("SELECT rows,inserted,skipped,conflicts FROM history_rc2_ledger WHERE job=? AND checksum=?",[j['id'],checksum]).fetchone()
+        if prior: return
+        c.execute('BEGIN')
+        try:
+            c.execute('CREATE OR REPLACE TEMP TABLE history_input AS SELECT * FROM read_parquet(?)',[str(p)])
+            cols={r[1]:r[2] for r in c.execute("PRAGMA table_info('process_samples')").fetchall()}
+            actual=[r[1] for r in c.execute("PRAGMA table_info('history_input')").fetchall()]
+            if set(actual)!=set(['sample_timestamp']+tags): raise ValueError('Schema staging divergente')
+            if c.execute("SELECT count(*) FROM history_input WHERE sample_timestamp IS NULL OR sample_timestamp<? OR sample_timestamp>=?",[start,end]).fetchone()[0]: raise ValueError('Timestamp inválido no staging')
+            n=c.execute('SELECT count(*) FROM history_input').fetchone()[0]
+            if not tags or any(t not in cols or '_quality' in t.lower() for t in tags): raise ValueError('Tags inválidas')
+            types={'DOUBLE','VARCHAR','BIGINT','UBIGINT','HUGEINT','INTEGER','BOOLEAN','FLOAT','SMALLINT','UTINYINT'}
+            if any(cols[t] not in types for t in tags): raise ValueError('Tipo não suportado')
+            checks=[f'count(*) FILTER (WHERE {qi(t)} IS NOT NULL AND TRY_CAST({qi(t)} AS {cols[t]}) IS NULL)' for t in tags]
+            if any(c.execute('SELECT '+','.join(checks)+' FROM history_input').fetchone()): raise ValueError('Conversão inválida')
+            projection=','.join(f'CAST({qi(t)} AS {cols[t]}) AS {qi(t)}' for t in tags)
+            c.execute('CREATE OR REPLACE TEMP TABLE history_unique AS SELECT DISTINCT sample_timestamp,'+projection+' FROM history_input')
+            c.execute('CREATE OR REPLACE TEMP TABLE history_ambiguous AS SELECT sample_timestamp FROM history_unique GROUP BY 1 HAVING count(*)>1')
+            diff=' OR '.join(f'p.{qi(t)} IS DISTINCT FROM h.{qi(t)}' for t in tags)
+            c.execute('CREATE OR REPLACE TEMP TABLE history_bad AS SELECT sample_timestamp FROM history_ambiguous UNION SELECT h.sample_timestamp FROM history_unique h JOIN process_samples p USING(sample_timestamp) WHERE p.quality_status=\'VALID\' AND ('+diff+')')
+            c.execute("INSERT INTO history_rc2_conflicts SELECT ?,?,h.sample_timestamp,to_json(h),to_json(p) FROM history_unique h JOIN history_bad b USING(sample_timestamp) LEFT JOIN process_samples p USING(sample_timestamp)",[j['id'],checksum])
+            # A conflict discovered in a later batch is retained; prior data is never overwritten.
+            conflicts=c.execute('SELECT count(*) FROM history_input WHERE sample_timestamp IN (SELECT sample_timestamp FROM history_bad)').fetchone()[0]
+            fields=['event_key','source_timestamp','sample_timestamp','quality_status','received_at']+tags
+            vals=["'HISTORICAL:' || CAST(? AS VARCHAR) || ':' || CAST(h.sample_timestamp AS VARCHAR)",'CAST(h.sample_timestamp AS VARCHAR)','h.sample_timestamp',"'VALID'",'now()']+['h.'+qi(t) for t in tags]
+            predicate='NOT EXISTS (SELECT 1 FROM history_bad b WHERE b.sample_timestamp=h.sample_timestamp) AND NOT EXISTS (SELECT 1 FROM process_samples p WHERE p.sample_timestamp=h.sample_timestamp AND (p.quality_status=\'VALID\' OR starts_with(p.event_key,\'HISTORICAL:\')))'
+            inserted=c.execute('SELECT count(*) FROM history_unique h WHERE '+predicate).fetchone()[0]
+            c.execute('INSERT INTO process_samples ('+','.join(map(qi,fields))+') SELECT '+','.join(vals)+' FROM history_unique h WHERE '+predicate,[sid])
+            c.execute('INSERT INTO history_rc2_ledger VALUES (?,?,?,?,?,?)',[j['id'],checksum,n,inserted,n-inserted-conflicts,conflicts])
+            c.execute('COMMIT')
+        except Exception:
+            c.execute('ROLLBACK'); raise
 
-        if missing:
-            raise ValueError(
-                f'{missing} eventos arquivados ausentes no RAW'
-            )
-
-        archived = c.execute("""
-            SELECT coalesce(sum(rows),0)
-            FROM storage_manifest
-            WHERE source_id=? AND kind='raw'
-        """,[sid]).fetchone()[0]
-
-        indexed = c.execute("""
-            SELECT count(*)
-            FROM storage_keys
-            WHERE source_id=? AND kind='raw'
-        """,[sid]).fetchone()[0]
-
-        if archived != indexed:
-            raise ValueError(
-                'Manifesto e indice de arquivos divergentes'
-            )
-
-        path='$.'+stamp
-
-        first, invalid = c.execute("""
-            SELECT
-                min(TRY_CAST(
-                    json_extract_string(payload,?) AS TIMESTAMP
-                )),
-                count(*) FILTER (
-                    WHERE TRY_CAST(
-                        json_extract_string(payload,?) AS TIMESTAMP
-                    ) IS NULL
-                )
-            FROM cdc_events
-            WHERE source_id=? AND operation IN (2,4)
-        """,[path,path,sid]).fetchone()
-
-        if invalid:
-            raise ValueError(
-                f'{invalid} eventos RAW com timestamp invalido'
-            )
-
-        return first
-
-    first=MANAGER.call(
-        inspect,
-        name='history.boundary',
-        priority=20
-    )
-
-    logging.info(
-        'Historical boundary %s: first=%s end=%s',
-        sid,first,end
-    )
-
-    if first is None or end>first:
-        raise ValueError(
-            f'Periodo deve terminar antes da fronteira RAW: {first}'
-        )
+def totals(j):
+    with equipment_connection(j['source_id']) as c:
+        r=c.execute('SELECT count(*),coalesce(sum(rows),0),coalesce(sum(inserted),0),coalesce(sum(skipped),0),coalesce(sum(conflicts),0) FROM history_rc2_ledger WHERE job=?',[j['id']]).fetchone()
+    j.update(chunk=r[0],published=r[1],inserted=r[2],skipped=r[3],conflicts=r[4]); save(j)
 
 def run(j):
     global ACTIVE
     ACTIVE=j['id']
-    sid=j['source_id']; s=source(sid); start=datetime.fromisoformat(j['start']); end=datetime.fromisoformat(j['end']); folder=ROOT/j['id']; folder.mkdir(exist_ok=True)
-    t=time.monotonic(); j.update(status='running',error=None); save(j)
+    if not j.get('rc2_scan_complete') and not j.get('rc2_initialized') and (j.get('chunk',0) or j.get('inserted',0)):
+        j.update(status='failed',error='Migração de tarefa parcialmente publicada RC1 exige revisão manual'); save(j); return
+    j['rc2_initialized']=True
+    sid=j['source_id']; src=source(sid)
+    start=datetime.fromisoformat(j['start']); end=datetime.fromisoformat(j['end'])
+    folder=ROOT/j['id']; folder.mkdir(exist_ok=True)
+    j.update(status='running',error=None,work_phase='validation',phase='validation')
+    save(j)
     try:
-        check(j); boundary(sid,s['timestamp_column'],end)
+        check(j); boundary(sid,src['timestamp_column'],end)
         with equipment_connection(sid) as c:
-            columns={r[1]:r[2] for r in c.execute("PRAGMA table_info('process_samples')").fetchall()}
             allowed={r[0] for r in c.execute('SELECT tag_name FROM signal_mapping WHERE is_analytical').fetchall()}
-        if not j.get('staged'):
-            for p in folder.glob('*.parquet'): p.unlink()
-            j.update(extracted=0,inserted=0,skipped=0,conflicts=0,chunk=0); save(j)
-            with connect(s) as sql:
-                cur=sql.cursor(); cur.execute('SET LOCK_TIMEOUT 3000'); cur.execute('SET DEADLOCK_PRIORITY LOW')
-                names=[r[0] for r in cur.execute('SELECT name FROM sys.columns WHERE object_id=OBJECT_ID(?) ORDER BY column_id',s['schema']+'.'+s['table']).fetchall()]
-                stamp=next(n for n in names if n.lower()==s['timestamp_column'].lower()); tags=[n for n in names if n in allowed and n in columns and '_quality' not in n.lower() and n!=stamp]
-                if not tags: raise ValueError('Catálogo vazio: aguarde materialização CDC')
-                cur.execute('SELECT '+','.join(map(sqlid,[stamp]+tags))+' FROM '+sqlid(s['schema'])+'.'+sqlid(s['table'])+' WHERE '+sqlid(stamp)+' >= ? AND '+sqlid(stamp)+' < ? OPTION (MAXDOP 1)',start,end)
-                with duckdb.connect(':memory:',config={'threads':'1','memory_limit':'512MB'}) as stage:
-                    i=0
-                    while True:
-                        check(j); rows=cur.fetchmany(5000)
-                        if not rows: break
-                        frame=pd.DataFrame.from_records([(r[0],*[None if v is None else ('1' if v is True else '0' if v is False else str(v)) for v in r[1:]]) for r in rows],columns=['sample_timestamp']+tags)
-                        for tag in tags: frame[tag]=frame[tag].astype('string')
-                        stage.register('batch',frame); p=folder/f'{i:08d}.parquet'; stage.execute('COPY batch TO '+engine.lit(p)+' (FORMAT PARQUET, COMPRESSION ZSTD)'); stage.unregister('batch'); i+=1
-                        j['extracted']+=len(rows); j['rate']=round(j['extracted']/max(.1,time.monotonic()-t),1); save(j); STOP.wait(.1)
-            if i:
-                with duckdb.connect(':memory:',config={'threads':'1','memory_limit':'512MB'}) as stage:
-                    stage.execute('SET temp_directory='+engine.lit(folder/'spill'))
-                    n,u=stage.execute('SELECT count(*),count(DISTINCT sample_timestamp) FROM read_parquet(?)',[str(folder/'*.parquet')]).fetchone()
-                    if n!=u or n!=j['extracted']: raise ValueError('Timestamp duplicado/nulo ou contagem divergente')
-            j.update(staged=True,tags=tags,parts=i); save(j)
-        tags=j['tags']
-        # A published chunk is idempotent even if the process dies before saving progress.
-        for i in range(j.get('chunk',0),j['parts']):
+        # Never delete legacy or interrupted staging. Each new scan has unique file names.
+        files=sorted(folder.glob('*.parquet'))
+        with duckdb.connect(':memory:',config={'threads':'1','memory_limit':'256MB'}) as stage:
+            for p in files:
+                j['work_phase']='recovery'; j['recovery_files_total']=len(files); check(j)
+                tags=[r[0] for r in stage.execute('DESCRIBE SELECT * FROM read_parquet(?)',[str(p)]).fetchall() if r[0]!='sample_timestamp']
+                if not set(tags)<=allowed: raise ValueError('Staging contém tags fora do catálogo')
+                publish(j,p,tags,start,end); totals(j)
+        if not j.get('rc2_scan_complete'):
+            j.update(work_phase='extraction',scan_rows=0,estimated_rows=int((end-start).total_seconds()),rate=0); save(j)
             check(j)
-            with equipment_connection(sid) as c:
-                c.execute('BEGIN')
-                try:
-                    c.execute('CREATE TEMP TABLE historical_stage AS SELECT * FROM read_parquet(?)',[str(folder/f'{i:08d}.parquet')])
-                    columns={r[1]:r[2] for r in c.execute("PRAGMA table_info('process_samples')").fetchall()}
-                    expr=[]
-                    validations=[]
-                    for tag in tags:
-                        dtype=columns[tag]
-                        if dtype not in {'DOUBLE','VARCHAR','BIGINT','UBIGINT','HUGEINT','INTEGER','BOOLEAN','FLOAT','SMALLINT','UTINYINT'}: raise ValueError('Tipo não suportado: '+dtype)
-                        validations.append(f'count(*) FILTER (WHERE {qi(tag)} IS NOT NULL AND TRY_CAST({qi(tag)} AS {dtype}) IS NULL)')
-                        expr.append(f'CAST(h.{qi(tag)} AS {dtype})')
-                    invalid=c.execute('SELECT '+','.join(validations)+' FROM historical_stage').fetchone()
-                    if any(invalid): raise ValueError('Conversão inválida: '+', '.join(tag for tag,n in zip(tags,invalid) if n))
-                    diff=' OR '.join(f'p.{qi(tag)} IS DISTINCT FROM {e}' for tag,e in zip(tags,expr))
-                    conflicts=c.execute('SELECT count(DISTINCT h.sample_timestamp) FROM historical_stage h JOIN process_samples p USING(sample_timestamp) WHERE '+diff).fetchone()[0]
-                    existing=c.execute('SELECT count(*) FROM historical_stage h WHERE EXISTS (SELECT 1 FROM process_samples p WHERE p.sample_timestamp=h.sample_timestamp)').fetchone()[0]
-                    fields=['event_key','source_timestamp','sample_timestamp','quality_status','received_at']+tags
-                    vals=["'HISTORICAL:' || CAST(? AS VARCHAR) || ':' || CAST(h.sample_timestamp AS VARCHAR)",'CAST(h.sample_timestamp AS VARCHAR)','h.sample_timestamp',"'VALID'",'now()']+expr
-                    n=c.execute('SELECT count(*) FROM historical_stage').fetchone()[0]
-                    c.execute('INSERT INTO process_samples ('+','.join(map(qi,fields))+') SELECT '+','.join(vals)+' FROM historical_stage h WHERE NOT EXISTS (SELECT 1 FROM process_samples p WHERE p.sample_timestamp=h.sample_timestamp)',[sid]); c.execute('COMMIT')
-                except Exception: c.execute('ROLLBACK'); raise
-            j.update(chunk=i+1,inserted=j.get('inserted',0)+n-existing,skipped=j.get('skipped',0)+existing-conflicts,conflicts=j.get('conflicts',0)+conflicts); save(j); STOP.wait(.2)
-        j['status']='completed'; save(j)
+            attempt=uuid.uuid4().hex
+            with connect(src) as sql:
+                cur=sql.cursor(); cur.execute('SET LOCK_TIMEOUT 3000'); cur.execute('SET DEADLOCK_PRIORITY LOW')
+                names=[r[0] for r in cur.execute('SELECT name FROM sys.columns WHERE object_id=OBJECT_ID(?) ORDER BY column_id',src['schema']+'.'+src['table']).fetchall()]
+                stamp=next(n for n in names if n.lower()==src['timestamp_column'].lower())
+                tags=[n for n in names if n in allowed and '_quality' not in n.lower() and n!=stamp]
+                if not tags: raise ValueError('Catálogo vazio')
+                cur.execute('SELECT '+','.join(map(sqlid,[stamp]+tags))+' FROM '+sqlid(src['schema'])+'.'+sqlid(src['table'])+' WHERE '+sqlid(stamp)+' >= ? AND '+sqlid(stamp)+' < ? OPTION (MAXDOP 1)',start,end)
+                t=time.monotonic(); i=0
+                while True:
+                    j['work_phase']='extraction'; check(j)
+                    size=500 if j['resources']['ram']<4*1024**3 else 2000
+                    rows=cur.fetchmany(size)
+                    if not rows: break
+                    frame=pd.DataFrame.from_records([(r[0],*[None if v is None else ('1' if v is True else '0' if v is False else str(v)) for v in r[1:]]) for r in rows],columns=['sample_timestamp']+tags)
+                    for tag in tags: frame[tag]=frame[tag].astype('string')
+                    p=folder/f'rc2_{attempt}_{i:08d}.parquet'; tmp=p.with_suffix('.tmp')
+                    with duckdb.connect(':memory:',config={'threads':'1','memory_limit':'256MB'}) as stage:
+                        stage.register('batch',frame); stage.execute('COPY batch TO '+engine.lit(tmp)+' (FORMAT PARQUET, COMPRESSION ZSTD)')
+                    n=len(rows); tmp.replace(p); del frame,rows
+                    j['scan_rows']+=n; j['rate']=round(j['scan_rows']/max(.1,time.monotonic()-t),1); save(j)
+                    j['work_phase']='publication'; check(j); publish(j,p,tags,start,end); totals(j); i+=1
+                    STOP.wait(.1)
+            j['rc2_scan_complete']=True; save(j)
+        j.update(status='completed',phase='completed',error=None); save(j)
     except InterruptedError:
         with LOCK:
-            current=next(x for x in jobs() if x['id']==j['id']); j['status']=current['status'] if current['status'] in ('paused','cancelled') else 'queued'; save(j)
+            current=next(x for x in jobs() if x['id']==j['id'])
+            j['status']=current['status'] if current['status'] in ('paused','cancelled') else 'queued'; save(j)
     except Exception as e:
-        logging.exception('Historical %s',j['id']); j.update(status='paused' if 'recursos insuficientes' in str(e) else 'failed',error=str(e)); save(j)
+        logging.exception('Historical RC2 %s',j['id']); j.update(status='failed',error=str(e)); save(j)
+
 def loop():
     while not STOP.is_set():
         with LOCK: queued=sorted((j for j in jobs() if j['status']=='queued'),key=lambda j:j.get('created',''))
@@ -217,7 +199,7 @@ def start(sid:str,body:ImportRequest):
     if not s.get('historical_enabled') or not body.confirm or body.start.tzinfo or body.end.tzinfo or body.start>=body.end: raise HTTPException(400,'Período ou confirmação inválida')
     with LOCK:
         for existing in jobs():
-            if existing['source_id']==sid and existing['status'] in ('queued','running','paused') and existing['start']==body.start.isoformat() and existing['end']==body.end.isoformat():
+            if existing['source_id']==sid and existing['status'] in ('queued','running','paused') and datetime.fromisoformat(existing['start'])<body.end and datetime.fromisoformat(existing['end'])>body.start:
                 raise HTTPException(409,'Já existe tarefa ativa para este período')
         j=dict(id=uuid.uuid4().hex,source_id=sid,start=body.start.isoformat(),end=body.end.isoformat(),created=datetime.now().isoformat(),status='queued',extracted=0); save(j); return j
 @router.post('/{sid}/{job_id}/{action}')

@@ -40,7 +40,7 @@ def equipment_connection(source):
         waited = perf_counter() - start
         started = perf_counter()
         c = duckdb.connect(str(source_path(source)), config={
-            'threads': '1', 'memory_limit': '2GB', 'preserve_insertion_order': 'false'
+            'threads': '1', 'memory_limit': os.getenv('CENTRAL_ANALYTICS_MEMORY_LIMIT','2GB'), 'preserve_insertion_order': 'false'
         })
         try:
             initialize(c)
@@ -108,6 +108,15 @@ def fetch_batch(raw, source):
         )
 
     return result
+
+
+def reconcile_historical(c, tags, internal, expr):
+    # Called inside the existing equipment transaction, under the same source lock.
+    c.execute("CREATE TABLE IF NOT EXISTS history_cdc_reconciliation(historical_key VARCHAR, cdc_key VARCHAR, sample_timestamp TIMESTAMP, historical JSON, incoming JSON, divergent BOOLEAN, PRIMARY KEY(historical_key,cdc_key))")
+    c.execute("CREATE OR REPLACE TEMP TABLE rc21_cdc_incoming AS SELECT "+','.join(e+' AS '+qi(n) for e,n in zip(expr,CONTROL_COLUMNS+[t for t,_ in tags]))+" FROM wide_batch")
+    diff=' OR '.join('p.'+qi(t)+' IS DISTINCT FROM i.'+qi(t) for t,_ in tags) or 'false'
+    c.execute("INSERT INTO history_cdc_reconciliation SELECT p.event_key,i.event_key,p.sample_timestamp,to_json(p),to_json(i),"+diff+" FROM process_samples p JOIN rc21_cdc_incoming i USING(sample_timestamp) WHERE starts_with(p.event_key,'HISTORICAL:') AND p.quality_status='VALID' AND i.quality_status='VALID' ON CONFLICT DO NOTHING")
+    c.execute("UPDATE process_samples SET quality_status='HISTORICAL_SUPERSEDED' WHERE event_key IN (SELECT historical_key FROM history_cdc_reconciliation r JOIN rc21_cdc_incoming i ON r.cdc_key=i.event_key)")
 
 
 def materialize_batch(source, rows):
@@ -181,6 +190,7 @@ def materialize_batch(source, rows):
                     for i,(_,dtype) in enumerate(tags,6):
                         expr.append(f'TRY_CAST(v{i} AS {dtype})')
                     names=','.join(qi(x) for x in CONTROL_COLUMNS+[t for t,_ in tags])
+                    reconcile_historical(c, tags, internal, expr)
                     c.execute(f"INSERT INTO process_samples ({names}) SELECT {','.join(expr)} FROM wide_batch ON CONFLICT DO NOTHING")
                 finally:
                     c.unregister('wide_batch')
